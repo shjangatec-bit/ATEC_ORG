@@ -69,6 +69,9 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
 .chip.hit .rk{color:inherit}
 body.present #scen,body.present #sname,body.present #syear-w,body.present #b-dup,body.present #b-new,body.present #b-del,body.present #b-exp,body.present #b-imp,body.present #b-hr,body.present #b-cert,body.present #b-ev,body.present #b-promo,body.present #b-ppl,body.present #b-xlsx,body.present #b-hc,body.present #b-pub,body.present #b-logout,body.present #b-present,body.present #q,body.present .sep,body.present #status,body.present .strip .btn,body.present aside,body.present #tray{display:none!important}
 body.present main{grid-template-columns:minmax(0,1fr)}
+body.side-off main{grid-template-columns:minmax(0,1fr)}
+body.side-off aside{display:none}
+#b-sideclose{flex:0 0 auto;margin:4px 6px}
 body.present .canvas{height:auto}
 .comp td.n,.comp th.n{min-width:30px}
 .canvas{display:flex;flex-direction:column;min-height:0;min-width:0}
@@ -226,6 +229,7 @@ tr.l1 td{font-weight:700;background:var(--surface2)}
       <button class="btn" id="b-rankshow">직급 표시</button>
       <button class="btn" id="b-evshow" title="인사평가 등급을 이름 옆에 표시합니다">평가 표시</button>
       <button class="btn" id="b-certshow" title="AICA 등 자격 취득자를 이름 옆에 표시합니다">자격 표시</button>
+      <button class="btn" id="b-side" title="오른쪽 변경사항·요약표 칸을 열고 닫습니다">변경사항 칸</button>
       <button class="btn" id="b-present" title="도구와 오른쪽 칸을 숨기고 조직도만 크게 봅니다 (Esc로 끝내기)">회의 보기</button>
       <button class="btn on" id="b-moves" title="비교 기준안과 소속이 다른 사람을 ↔로 표시합니다">이동자 표시</button>
       <button class="btn" id="b-cmp">비교 표시</button>
@@ -274,6 +278,7 @@ tr.l1 td{font-weight:700;background:var(--surface2)}
       <div class="tabs" role="tablist">
         <button class="tab on" data-tab="diff" role="tab">변경사항</button>
         <button class="tab" data-tab="table" role="tab">요약표</button>
+        <button class="btn sm" id="b-sideclose" title="오른쪽 칸 닫기" aria-label="오른쪽 칸 닫기">✕</button>
       </div>
       <div class="pane" id="pane"></div>
     </aside>
@@ -315,13 +320,14 @@ const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(
 function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } }
 function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
 const pref = Object.assign({}, lsGet(PREFKEY) || {});
-function savePref(){ pref.cur = S.cur; pref.base = S.base; pref.showPeople = S.showPeople; (isNowScen(S.cur) ? 0 : (pref.showMoves = S.showMoves)); pref.showRank = S.showRank; pref.showCert = S.showCert; pref.showEval = S.showEval; pref.zoom = S.zoom; lsSet(PREFKEY, pref); }
+function savePref(){ pref.cur = S.cur; pref.base = S.base; pref.showPeople = S.showPeople; (isNowScen(S.cur) ? 0 : (pref.showMoves = S.showMoves)); pref.showRank = S.showRank; pref.showCert = S.showCert; pref.showEval = S.showEval; pref.zoom = S.zoom; pref.side = S.side; lsSet(PREFKEY, pref); }
 if (typeof pref.showPeople === "boolean") S.showPeople = pref.showPeople;
 if (typeof pref.showMoves === "boolean") S.showMoves = pref.showMoves;
 if (typeof pref.showRank === "boolean") S.showRank = pref.showRank;
 if (typeof pref.showCert === "boolean") S.showCert = pref.showCert;
 if (typeof pref.showEval === "boolean") S.showEval = pref.showEval;
 if (typeof pref.zoom === "number") S.zoom = pref.zoom;
+S.side = pref.side === true; // 기본: 오른쪽 칸 닫힘
 
 /* ---------- model helpers ---------- */
 const D = () => S.view ? (S.pub && S.pub.data) : (S.scen[S.cur] && S.scen[S.cur].data);
@@ -547,6 +553,7 @@ function renderHeader(){
   const vt = $("#vtitle"); vt.hidden = !(S.view || S.present);
   vt.innerHTML = S.view && S.pub ? esc(S.pub.name) + `<small>${fmtDate(S.pub.publishedAt)} 공개본 · 보기 전용</small>` : (S.present && S.scen[S.cur] ? esc(S.scen[S.cur].name) : "");
   $("#b-endpresent").hidden = !S.present; document.body.classList.toggle("present", S.present);
+  document.body.classList.toggle("side-off", !(S.side || (S.sel && S.tab === "edit"))); $("#b-side").classList.toggle("on", S.side);
   $("#b-rankshow").classList.toggle("on", S.showRank); $("#b-certshow").classList.toggle("on", S.showCert); $("#b-evshow").classList.toggle("on", S.showEval);
   $("#b-endprev").hidden = !(S.view && S.preview);
   document.body.classList.toggle("viewer", S.view);
@@ -1199,6 +1206,8 @@ $("#b-cert").onclick = openCert;
 $("#b-rankshow").onclick = () => { S.showRank = !S.showRank; savePref(); render({keepPanel:true}); };
 function setPresent(on){ S.present = on; if (on) { S.sel = null; try { document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(() => {}); } catch (e) {} } else { try { document.fullscreenElement && document.exitFullscreen(); } catch (e) {} } render({}); }
 $("#b-present").onclick = () => setPresent(true);
+$("#b-side").onclick = () => { S.side = !S.side; savePref(); render({keepChart:true, keepTray:true}); };
+$("#b-sideclose").onclick = () => { S.side = false; savePref(); if (S.sel) select(null); else render({keepChart:true, keepTray:true}); };
 $("#b-endpresent").onclick = () => setPresent(false);
 document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && S.present) setPresent(false); });
 $("#b-people").onclick = () => { S.showPeople = !S.showPeople; savePref(); render({keepPanel:true}); };
