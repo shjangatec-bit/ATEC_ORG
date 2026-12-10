@@ -242,7 +242,7 @@ tr.l1 td{font-weight:700;background:var(--surface2)}
       <button class="btn" id="b-imp">가져오기</button>
       <button class="btn" id="b-ppl" title="직원별 직급·년차·생년·입사일·근속을 표로 봅니다">인원표</button>
       <button class="btn" id="b-xlsx" title="지금 보고 있는 조직안을 엑셀 파일로 내려받습니다">엑셀 저장</button>
-      <button class="btn" id="b-hr" title="직급·연차·나이·생년·입사일·평가·자격을 한 양식으로 넣습니다">인사정보 넣기</button>
+      <button class="btn" id="b-hr" title="직급·연차·생년·입사일·평가·자격을 한 양식으로 넣습니다">인사정보 넣기</button>
       <button class="btn" id="b-promo" title="직급 연차 기준으로 연도별 승진 심사 대상자를 봅니다">승진 대상</button>
       <button class="btn primary" id="b-pub" hidden>경영진 공개</button>
       <button class="btn" id="b-theme" type="button"></button><button class="btn" id="b-logout" hidden>로그아웃</button>
@@ -338,7 +338,11 @@ function subtree(d, id){ const out = [id]; for (let i = 0; i < out.length; i++) 
 function count(d, id){ const s = new Set(subtree(d, id)); let n = 0, v = 0; d.people.forEach(p => { if (s.has(p.unit)) { n++; if (p.vacant) v++; } }); return {n, v}; }
 function depth(d, u){ let k = 0, m = um(d); while (u && u.parent != null) { k++; u = m[u.parent]; } return k; }
 const TAGS = [["contract", "계약", "계약직", ""], ["leave", "휴직", "휴직", "lv"]];
-const certsOf = p => Array.isArray(p.certs) ? p.certs : [];
+const SIX_LV = ["WB", "YB", "GB", "BB", "MBB"];
+function certKey(c){ return /AICA/i.test(c.n) ? "AICA" : /6\s*(σ|시그마|sigma)|식스\s*시그마|six\s*sigma/i.test(String(c.n || "")) ? "SIX" : String(c.n || "").replace(/\s/g, ""); }
+function certLv(c){ const g = String(c.g || "").toUpperCase().replace(/\s/g, ""); const m = g.match(/^L(\d)$/); if (m) return +m[1]; const i = SIX_LV.indexOf(g); return i >= 0 ? i + 1 : 0; }
+function topCerts(cs){ const best = {}; (Array.isArray(cs) ? cs : []).forEach(c => { const k = certKey(c), b = best[k]; if (!b || certLv(c) > certLv(b) || (certLv(c) === certLv(b) && (c.d || "") > (b.d || ""))) best[k] = c; }); return Object.values(best); }
+const certsOf = p => topCerts(p.certs); // 같은 자격은 제일 높은 등급만
 const gLv = g => { const m = String(g).match(/^L(\d)$/); return m ? +m[1] : 0; };
 function certBadges(p){
   const cs = certsOf(p); if (!cs.length || p.vacant) return [];
@@ -359,7 +363,7 @@ const evTxt = p => Object.keys(evOf(p)).sort().map(y => y + " " + evOf(p)[y]).jo
 const isCt = p => (p.flags || []).includes("contract");
 const tagsOf = p => TAGS.filter(t => (p.flags || []).includes(t[0]));
 const RETIRE_AGE = 60;
-function ageOf(d, p){ if (!p || p.vacant) return null; if (String(p.age || "").trim()) return +p.age; return p.birth ? (+d.year || new Date().getFullYear()) - +p.birth : null; }
+function ageOf(d, p){ if (!p || p.vacant || !p.birth) return null; return (+d.year || new Date().getFullYear()) - +p.birth; } // 나이 = 기준연도 - 생년
 function isRetire(d, p){ return !!(d && p && !p.vacant && canEval() && ageOf(d, p) === RETIRE_AGE); }
 const tagTxt = (p, sep) => p.vacant ? "" : tagsOf(p).map(t => t[2]).join(sep || " ");
 function syncYears(d, name){
@@ -398,7 +402,7 @@ function normalize(d){
   const ids = new Set(d.units.map(u => u.id));
   d.units.forEach((u,i) => { u.order = typeof u.order === "number" ? u.order : i; if (u.parent != null && !ids.has(u.parent)) u.parent = rootOf(d).id; u.status = u.status || ""; u.headText = u.headText || ""; u.note = u.note || ""; });
   if (!d.statusAuto) { d.units.forEach(u => { if (u.status === "변경" || u.status === "신설") u.status = ""; }); d.statusAuto = 1; }
-  d.people.forEach(p => { p.flags = Array.isArray(p.flags) ? p.flags : []; if (p.unit && !ids.has(p.unit)) p.unit = null; p.rank = p.rank || ""; p.note = p.note || ""; p.job = p.job || "사무"; });
+  d.people.forEach(p => { p.flags = Array.isArray(p.flags) ? p.flags : []; if (p.unit && !ids.has(p.unit)) p.unit = null; p.rank = p.rank || ""; p.note = p.note || ""; p.job = p.job || "사무"; if (Array.isArray(p.certs) && p.certs.length > 1) p.certs = topCerts(p.certs); });
   return d;
 }
 
@@ -587,7 +591,7 @@ function chipHtml(d, p, u, diff){
   const from = S.showMoves && diff && diff.from ? diff.from[p.id] : null;
   const cls = ["chip", JOBCLS[p.job] || "", p.vacant ? "vac" : "", isHead ? "head" : "", q && p.name.includes(q) ? "hit" : "", from ? "mv" : "", S.sel && S.sel.k === "p" && S.sel.id === p.id ? "sel" : ""].filter(Boolean).join(" ");
   const showBirth = !S.view;
-  const tip = [p.rank ? p.rank + (p.rankYears ? " " + p.rankYears + "년차" : "") : "", p.job, p.hired ? "입사 " + fmtYmd(p.hired) + " (근속 " + tenure(p.hired) + ")" : "", showBirth && (p.birth || p.age) ? (p.birth ? p.birth + "년생" : "") + (ageOf(d, p) != null ? "(" + ageOf(d, p) + "세)" : "") : "", tagTxt(p), isRetire(d, p) ? (+d.year) + "년 " + RETIRE_AGE + "세 정년" : "", certsOf(p).length ? "자격: " + certTxt(p) : "", canEval() && evTxt(p) ? "평가: " + evTxt(p) : "", from ? "이전 소속: " + from : "", p.note].filter(Boolean).join(" · ");
+  const tip = [p.rank ? p.rank + (p.rankYears ? " " + p.rankYears + "년차" : "") : "", p.job, p.hired ? "입사 " + fmtYmd(p.hired) + " (근속 " + tenure(p.hired) + ")" : "", showBirth && p.birth ? p.birth + "년생(" + ageOf(d, p) + "세)" : "", tagTxt(p), isRetire(d, p) ? (+d.year) + "년 " + RETIRE_AGE + "세 정년" : "", certsOf(p).length ? "자격: " + certTxt(p) : "", canEval() && evTxt(p) ? "평가: " + evTxt(p) : "", from ? "이전 소속: " + from : "", p.note].filter(Boolean).join(" · ");
   const mv = !!from;
   const mk = marks(p).replace("↔", "");
   return `<span class="${cls}${mv && !from ? " mv" : ""}" data-pid="${esc(p.id)}" draggable="${!S.readOnly}" title="${esc(tip)}">${mv ? `<b class="mvk">↔</b>` : ""}${mk ? `<b class="mk">${mk}</b>` : ""}${S.showRank && p.rank && !p.vacant ? `<span class="rk">${esc(p.rank)}</span>` : ""}${esc(pname(p))}${p.vacant ? "" : tagsOf(p).map(t => `<b class="ct ${t[3]}">${t[1]}</b>`).join("")}${isRetire(d, p) ? `<b class="ct rt">정년</b>` : ""}${S.showEval && canEval() && !p.vacant && evShort(d, p) ? `<b class="ev g${esc(evLast(p))}">${esc(evShort(d, p))}</b>` : ""}${S.showCert ? certBadges(p).map(b => `<b class="cf ${b.c}">${esc(b.t)}</b>`).join("") : ""}</span>`;
@@ -714,7 +718,6 @@ function personPane(d, p){
   <div class="fld"><label for="f-phired">입사일</label><input id="f-phired" type="date" value="${esc(p.hired || "")}"></div>
   ${p.hired ? `<p class="muted mini" style="margin:-2px 0 7px 78px">근속 ${tenure(p.hired)}</p>` : ""}
   <div class="fld"><label for="f-pbirth">생년</label><input id="f-pbirth" inputmode="numeric" maxlength="4" value="${esc(p.birth || "")}" placeholder="예: 1985"></div>
-  <div class="fld"><label for="f-page">나이</label><input id="f-page" inputmode="numeric" maxlength="3" value="${esc(p.age || "")}" placeholder="${p.birth ? esc("비우면 생년으로 계산: " + ((+d.year || new Date().getFullYear()) - +p.birth)) : "예: 41"}"></div>
   <div class="fld"><label for="f-pjob2">직군</label><select id="f-pjob2">${JOBS.map(j => `<option${j === p.job ? " selected" : ""}>${j}</option>`).join("")}</select></div>
   <div class="fld"><label for="f-punit">소속</label><select id="f-punit">${unitOptions(d, [], p.unit, true)}</select></div>
   ${(() => { const B = S.scen[S.base] && S.base !== S.cur ? S.scen[S.base].data : null; const b = B && linkPeople(B, d).c2b[p.id]; if (!B) return ""; if (!b) return `<p class="mvlist muted">‘${esc(S.scen[S.base].name)}’에는 없는 인원입니다.</p>`; return b.unit === p.unit ? "" : `<p class="mvlist"><b>↔ 부서이동</b> · ${esc(unitName(B, b.unit))} → ${esc(unitName(d, p.unit))} <span class="muted">(‘${esc(S.scen[S.base].name)}’ 대비)</span></p>`; })()}
@@ -1160,7 +1163,6 @@ document.addEventListener("input", e => {
   else if (u && id === "f-unote") mutate(d => { d.units.find(x => x.id === u.id).note = t.value; }, "unote" + u.id, live);
   else if (p && id === "f-pname") mutate(d => { d.people.find(x => x.id === p.id).name = t.value; }, "pname" + p.id, live);
   else if (p && id === "f-pbirth") mutate(d => { d.people.find(x => x.id === p.id).birth = t.value.replace(/[^0-9]/g, "").slice(0, 4); }, "pbirth" + p.id, live);
-  else if (p && id === "f-page") mutate(d => { const x = d.people.find(y => y.id === p.id), v = t.value.replace(/[^0-9]/g, "").slice(0, 3); if (v) x.age = v; else delete x.age; }, "page" + p.id, live);
   else if (p && id === "f-pry") mutate(d => { setRankYears(d, d.people.find(x => x.id === p.id), t.value); }, "pry" + p.id, live);
   else if (p && id === "f-prank") mutate(d => { const x = d.people.find(y => y.id === p.id), o = S.rk0 && S.rk0.id === p.id ? S.rk0 : {rank: x.rank, years: x.rankYears}, was = (o.rank || "").trim(), now = String(t.value || "").trim(); x.rank = t.value; if (x.vacant) return;
     if (was && RANK_ORDER.includes(was) && RANK_ORDER.includes(now) && RANK_ORDER.indexOf(now) > RANK_ORDER.indexOf(was)) { x.rankYears = "1"; delete x.rankSince; if (!o.told) { o.told = 1; return `${now} 승진으로 보고 직급 연차를 1년차로 바꿨습니다. 다르면 직급 연차를 고쳐 주세요.`; } }
@@ -1257,12 +1259,12 @@ function openHR(){
   if (!D() || S.readOnly) return;
   hrRows = null;
   $("#modal-root").innerHTML = `<div class="modal"><div class="box" style="width:min(760px,100%)"><b>인사정보 넣기</b>
-  <p class="muted mini" style="margin:0">하나의 양식으로 <b>직급 · 직급연차 · 나이 · 생년 · 입사일 · 연도별 평가 · AICA · 기타자격</b>을 한 번에 넣습니다.<br>
+  <p class="muted mini" style="margin:0">하나의 양식으로 <b>직급 · 직급연차 · 생년 · 입사일 · 연도별 평가 · AICA · 기타자격</b>을 한 번에 넣습니다.<br>
   ① <b>양식 내려받기</b>로 지금 안의 값이 채워진 엑셀을 받고 ② 고친 뒤 ③ 파일을 고르거나 표를 복사해 붙여 넣으세요. 이름 칸만 있으면 나머지 칸은 있는 것만 들어갑니다.</p>
   <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" data-act="hr-tpl">양식 내려받기 (지금 안)</button><input type="file" id="m-hr-file" accept=".xlsx,.xls,.csv"></div>
-  <textarea id="m-hr" placeholder="이름	직급	직급연차	나이	생년	입사일	2025 평가	2026 평가	AICA	기타자격"></textarea>
+  <textarea id="m-hr" placeholder="이름	직급	직급연차	생년	입사일	2025 평가	2026 평가	AICA	기타자격"></textarea>
   <label class="mini"><input type="checkbox" id="m-hr-all"> 모든 안에 적용 (기본: 지금 보고 있는 안에만)</label>
-  <p class="muted mini" style="margin:0">넣은 값은 그 안에 고정됩니다. 해가 바뀌어도 자동으로 바뀌지 않고, 사람 칸에서 직접 고치면 바뀝니다.
+  <p class="muted mini" style="margin:0">넣은 값은 그 안에 고정되고, 사람 칸에서 직접 고치면 바뀝니다. 나이는 그 안의 기준연도에서 생년을 빼서 보여 줍니다.
   빈칸은 그대로 두고, <b>-</b>를 넣으면 지웁니다. 평가 칸 제목은 ‘2026 평가’처럼 연도를 넣어 주세요. AICA는 L1~L4, 기타자격은 쉼표로 나눠 적습니다.
   모든 안에 적용할 때 그 안에서 승진 표시된 사람은 직급·연차를 건너뜁니다.</p>
   <div id="m-hr-out"></div>
@@ -1282,10 +1284,10 @@ function openHR(){
 function hrTemplate(){
   const d = D(); if (!d) return;
   const ys = hrYears(d), nm = S.scen[S.cur] ? S.scen[S.cur].name : "조직안";
-  const head = ["소속", "이름", "직급", "직급연차", "나이", "생년", "입사일"].concat(ys.map(y => y + " 평가")).concat(["AICA", "기타자격"]);
+  const head = ["소속", "이름", "직급", "직급연차", "생년", "입사일"].concat(ys.map(y => y + " 평가")).concat(["AICA", "기타자격"]);
   const rows = d.people.filter(p => !p.vacant).map(p => {
     const e = evOf(p), cs = certsOf(p), ai = cs.filter(c => /AICA/i.test(c.n)).sort((a, b) => gLv(b.g) - gLv(a.g))[0];
-    return [unitName(d, p.unit), p.name, p.rank || "", p.rankYears || "", p.age || "", p.birth || "", p.hired || ""].concat(ys.map(y => e[y] || "")).concat([ai ? ai.g : "", cs.filter(c => !/AICA/i.test(c.n)).map(c => (c.n + " " + (c.g || "")).trim()).join(", ")]);
+    return [unitName(d, p.unit), p.name, p.rank || "", p.rankYears || "", p.birth || "", p.hired || ""].concat(ys.map(y => e[y] || "")).concat([ai ? ai.g : "", cs.filter(c => !/AICA/i.test(c.n)).map(c => (c.n + " " + (c.g || "")).trim()).join(", ")]);
   });
   loadXlsx().then(X => {
     const ws = X.utils.aoa_to_sheet([head].concat(rows));
@@ -1314,7 +1316,6 @@ function parseHR(rows){
     else if (/자격/.test(c)) { m.cert = i; cols.push("기타자격"); }
     else if (/연차|년차/.test(c)) { m.years = i; cols.push("직급연차"); }
     else if (/직급|직위/.test(c)) { m.rank = i; cols.push("직급"); }
-    else if (/^(나이|연령|만나이)/.test(c)) { m.age = i; cols.push("나이"); }
     else if (/생년|출생|생일/.test(c)) { m.birth = i; cols.push("생년"); }
     else if (/입사/.test(c)) { m.hired = i; cols.push("입사일"); }
   });
@@ -1325,7 +1326,6 @@ function parseHR(rows){
     const clr = s => s === "-" || s === "–";
     if (v("rank")) { if (clr(v("rank"))) { o.set.rank = ""; o.set.years = ""; } else { const x = parseRankCell(v("rank")); if (x) { o.set.rank = x.rank; if (x.years) o.set.years = x.years; } else o.bad.push("직급"); } }
     if (v("years")) { if (clr(v("years"))) o.set.years = ""; else { const n = v("years").replace(/[^0-9]/g, ""); if (n) o.set.years = n; else o.bad.push("직급연차"); } }
-    if (v("age")) { if (clr(v("age"))) o.set.age = ""; else { const n = v("age").replace(/[^0-9]/g, ""); if (n && +n > 10 && +n < 100) o.set.age = n; else o.bad.push("나이"); } }
     if (v("birth")) { if (clr(v("birth"))) o.set.birth = ""; else { const b = toBirth(v("birth")); if (b) o.set.birth = b; else o.bad.push("생년"); } }
     if (v("hired")) { if (clr(v("hired"))) o.set.hired = ""; else { const h = toYmd(v("hired")); if (h) o.set.hired = h; else o.bad.push("입사일"); } }
     Object.entries(m.ev).forEach(([y, i]) => { const g = String(r[i] || "").trim().toUpperCase(); if (!g) return; if (clr(g)) (o.set.ev = o.set.ev || {})[y] = null; else if (/^[SABCD][+-]?$/.test(g)) (o.set.ev = o.set.ev || {})[y] = g; else o.bad.push(y + " 평가"); });
@@ -1335,12 +1335,12 @@ function parseHR(rows){
   });
   return {cols, list: out};
 }
-const HR_LBL = {rank: "직급", years: "직급연차", age: "나이", birth: "생년", hired: "입사일", ev: "평가", aica: "AICA", cert: "기타자격"};
+const HR_LBL = {rank: "직급", years: "직급연차", birth: "생년", hired: "입사일", ev: "평가", aica: "AICA", cert: "기타자격"};
 function hrChanges(p, set, skipRank){
   const c = {};
   if (!skipRank && set.rank !== undefined && set.rank !== (p.rank || "")) c.rank = set.rank;
   if (!skipRank && set.years !== undefined && set.years !== String(p.rankYears || "")) c.years = set.years;
-  ["age", "birth", "hired"].forEach(k => { if (set[k] !== undefined && set[k] !== String(p[k] || "")) c[k] = set[k]; });
+  ["birth", "hired"].forEach(k => { if (set[k] !== undefined && set[k] !== String(p[k] || "")) c[k] = set[k]; });
   if (set.ev) { const e = evOf(p); if (Object.entries(set.ev).some(([y, g]) => (e[y] || null) !== g)) c.ev = set.ev; }
   const cs = certsOf(p);
   if (set.aica !== undefined) { const ai = cs.filter(x => /AICA/i.test(x.n)).sort((a, b) => gLv(b.g) - gLv(a.g))[0]; if ((ai ? ai.g : "") !== set.aica) c.aica = set.aica; }
@@ -1545,7 +1545,7 @@ function hrApply(){
       const p = S.scen[sid].data.people.find(x => x.id === c.pid); if (!p) return;
       if (c.rank !== undefined) p.rank = c.rank;
       if (c.years !== undefined) { p.rankYears = c.years; delete p.rankSince; }
-      ["age", "birth", "hired"].forEach(k => { if (c[k] !== undefined) { if (c[k] === "") delete p[k]; else p[k] = c[k]; } });
+      ["birth", "hired"].forEach(k => { if (c[k] !== undefined) { if (c[k] === "") delete p[k]; else p[k] = c[k]; } });
       if (c.ev) { const e = Object.assign({}, evOf(p)); Object.entries(c.ev).forEach(([y, g]) => { if (g) e[y] = g; else delete e[y]; }); p.evals = e; }
       if (c.aica !== undefined || c.cert) {
         let cs = certsOf(p).map(x => Object.assign({}, x));
