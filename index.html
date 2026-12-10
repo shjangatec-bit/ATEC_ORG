@@ -140,7 +140,7 @@ body.present .canvas{height:auto}
 .mvlist b{color:var(--chg)}
 body.viewer #scen,body.viewer #sname,body.viewer #syear-w,body.viewer #b-dup,body.viewer #b-new,body.viewer #b-del,body.viewer #b-undo,body.viewer #b-redo,body.viewer #b-exp,body.viewer #b-imp,body.viewer #b-pub,body.viewer .sep,body.viewer #tray,body.viewer .tab[data-tab="edit"]{display:none}
 #vtitle{font-weight:600;font-size:14px}
-body.ro #b-dup,body.ro #b-new,body.ro #b-del,body.ro #b-imp,body.ro #b-hr,body.ro #b-cert,body.ro #b-ev,body.ro #b-undo,body.ro #b-redo,body.ro #tray{display:none}
+body.ro #b-save,body.ro #b-dup,body.ro #b-new,body.ro #b-del,body.ro #b-imp,body.ro #b-hr,body.ro #b-cert,body.ro #b-ev,body.ro #b-undo,body.ro #b-redo,body.ro #tray{display:none}
 body.viewer .lg-review{display:none}
 #vtitle small{font-weight:400;color:var(--muted);margin-left:8px;font-size:12px}
 .pubinfo{background:var(--surface2);border-radius:6px;padding:8px 10px;font-size:12.5px}
@@ -231,7 +231,7 @@ tr.l1 td{font-weight:700;background:var(--surface2)}
       <button class="btn" id="b-certshow" title="AICA 등 자격 취득자를 이름 옆에 표시합니다">자격 표시</button>
       <button class="btn" id="b-side" title="오른쪽 변경사항·요약표 칸을 열고 닫습니다">변경사항 칸</button>
       <button class="btn" id="b-present" title="도구와 오른쪽 칸을 숨기고 조직도만 크게 봅니다 (Esc로 끝내기)">회의 보기</button>
-      <button class="btn on" id="b-moves" title="비교 기준안과 소속이 다른 사람을 ↔로 표시합니다">이동자 표시</button>
+      <button class="btn" id="b-moves" title="비교 기준안과 소속이 다른 사람을 ↔로 표시합니다">이동자 표시</button>
       <button class="btn" id="b-cmp">비교 표시</button>
       <button class="btn sm" id="b-zo" aria-label="축소">－</button><span id="zv" class="mini muted">100%</span><button class="btn sm" id="b-zi" aria-label="확대">＋</button>
     </div>
@@ -247,6 +247,7 @@ tr.l1 td{font-weight:700;background:var(--surface2)}
       <button class="btn primary" id="b-pub" hidden>경영진 공개</button>
       <button class="btn" id="b-theme" type="button"></button><button class="btn" id="b-logout" hidden>로그아웃</button>
     </div>
+    <button class="btn" id="b-save" disabled title="바꾼 내용을 저장합니다 (Ctrl+S)">저장됨</button>
     <span class="status" id="status" aria-live="polite">불러오는 중…</span>
   </header>
   <div class="strip">
@@ -305,7 +306,7 @@ const RANKS = ["대표이사","상무","이사","수석","책임","선임","사�
 const FLAGS = [["promo","▲","승진"],["newlead","●","신규선임"],["review","■","승진심사대상"]];
 const LSKEY = "orgSandbox.v1", PREFKEY = "orgSandbox.pref";
 
-const S = {present:false, showRank:false, showCert:false, showEval:false, view:false, preview:false, pub:null, pubOwn:null, noAccess:false, scen:{}, cur:null, base:null, sel:null, tab:"diff", showPeople:true, showMoves:true, compare:false, q:"", zoom:1, mode:"loading", readOnly:false};
+const S = {present:false, showRank:false, showCert:false, showEval:false, view:false, preview:false, pub:null, pubOwn:null, noAccess:false, scen:{}, cur:null, base:null, sel:null, tab:"diff", showPeople:true, showMoves:false, compare:false, q:"", zoom:1, mode:"loading", readOnly:false};
 const hist = {};
 let col = null, downloads = null, firstSnap = true, pubRef = null, roSaved = false;
 const dirty = new Set(), saving = new Set(), timers = {};
@@ -320,7 +321,7 @@ function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){
 const pref = Object.assign({}, lsGet(PREFKEY) || {});
 function savePref(){ pref.cur = S.cur; pref.base = S.base; pref.showPeople = S.showPeople; (isNowScen(S.cur) ? 0 : (pref.showMoves = S.showMoves)); pref.showRank = S.showRank; pref.showCert = S.showCert; pref.showEval = S.showEval; pref.zoom = S.zoom; pref.side = S.side; lsSet(PREFKEY, pref); }
 if (typeof pref.showPeople === "boolean") S.showPeople = pref.showPeople;
-if (typeof pref.showMoves === "boolean") S.showMoves = pref.showMoves;
+// 이동자 표시는 열 때마다 꺼진 상태로 시작
 if (typeof pref.showRank === "boolean") S.showRank = pref.showRank;
 if (typeof pref.showCert === "boolean") S.showCert = pref.showCert;
 if (typeof pref.showEval === "boolean") S.showEval = pref.showEval;
@@ -427,9 +428,11 @@ function markDirty(id){
   if (!S.scen[id]) return;
   S.scen[id].updatedAt = Date.now();
   dirty.add(id); clearTimeout(timers[id]);
-  timers[id] = setTimeout(() => flush(id), 700);
-  setStatus("저장 중…");
+  saveUI();
 }
+// 자동 저장 대신 [저장] 버튼(또는 Ctrl+S)으로 저장
+function saveUI(quiet){ const b = $("#b-save"); if (!b) return; const n = dirty.size; b.disabled = !n || S.readOnly; b.textContent = n ? "저장" + (n > 1 ? " (" + n + "개 안)" : "") : "저장됨"; b.classList.toggle("primary", !!n); if (n && !saving.size && !quiet) setStatus("저장 안 됨 · 저장을 눌러 주세요", true); }
+function saveAll(){ if (S.readOnly || !dirty.size) return; setStatus("저장 중…"); [...dirty].forEach(id => flush(id)); }
 async function flush(id){
   if (saving.has(id) || !dirty.has(id)) return;
   dirty.delete(id); saving.add(id);
@@ -443,7 +446,8 @@ async function flush(id){
     else { dirty.add(id); setStatus("저장하지 못했습니다. 잠시 후 다시 시도합니다.", true); setTimeout(() => flush(id), 3000); }
   } finally {
     saving.delete(id);
-    if (dirty.has(id) && !S.readOnly) setTimeout(() => flush(id), 50); else if (!dirty.size && !saving.size && !S.readOnly) idleStatus();
+    if (!dirty.size && !saving.size && !S.readOnly) idleStatus();
+    saveUI(true);
   }
 }
 function saveLocal(){ lsSet(LSKEY, S.scen); }
@@ -531,7 +535,7 @@ function render(o){
   o = o || {};
   if (!S.view) pickDefaults();
   if (!S.view && S.scen[S.cur]) syncYears(S.scen[S.cur].data, S.scen[S.cur].name);
-  if (!S.view && S.cur !== S.lastCur) { S.lastCur = S.cur; S.showMoves = !isNowScen(S.cur); }
+  if (!S.view && S.cur !== S.lastCur) { S.lastCur = S.cur; S.showMoves = false; }
   renderHeader();
   const d = D();
   if (!d) { renderEmpty(); return; }
@@ -891,6 +895,7 @@ document.addEventListener("click", e => {
   }
 });
 document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); setTimeout(saveAll, 0); return; }
   if (e.target.id === "f-uhead-q" && e.key === "Enter") { e.preventDefault(); const m = headMatches(e.target.value); if (m.length) pickHead(m[0].value); else toast("맞는 이름이 없습니다."); return; }
   const typing = e.target.matches("input, textarea, select");
   if ((e.ctrlKey || e.metaKey) && !typing) {
@@ -1210,6 +1215,8 @@ $("#b-sideclose").onclick = () => { S.side = false; savePref(); if (S.sel) selec
 $("#b-endpresent").onclick = () => setPresent(false);
 document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && S.present) setPresent(false); });
 $("#b-people").onclick = () => { S.showPeople = !S.showPeople; savePref(); render({keepPanel:true}); };
+$("#b-save").onclick = () => saveAll();
+window.addEventListener("beforeunload", e => { if (dirty.size && !S.readOnly) { e.preventDefault(); e.returnValue = ""; } });
 $("#b-moves").onclick = () => { S.showMoves = !S.showMoves; savePref(); if (S.showMoves && !diffNow()) toast("비교할 기준안이 필요합니다. ‘변경사항’ 탭에서 기준안을 고르세요."); render({keepPanel:true}); };
 $("#b-cmp").onclick = () => { S.compare = !S.compare; if (S.compare && !diffNow()) toast("비교할 다른 안이 필요합니다. ‘추가’로 안을 하나 더 만드세요."); render({keepPanel:true}); };
 $("#b-zi").onclick = () => { S.zoom = Math.min(1.3, +(S.zoom + 0.1).toFixed(2)); savePref(); render({keepPanel:true}); };
