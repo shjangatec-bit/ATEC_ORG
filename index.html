@@ -242,10 +242,8 @@ tr.l1 td{font-weight:700;background:var(--surface2)}
       <button class="btn" id="b-imp">가져오기</button>
       <button class="btn" id="b-ppl" title="직원별 직급·년차·생년·입사일·근속을 표로 봅니다">인원표</button>
       <button class="btn" id="b-xlsx" title="지금 보고 있는 조직안을 엑셀 파일로 내려받습니다">엑셀 저장</button>
-      <button class="btn" id="b-hr">인사정보 넣기</button>
+      <button class="btn" id="b-hr" title="직급·연차·나이·생년·입사일·평가·자격을 한 양식으로 넣습니다">인사정보 넣기</button>
       <button class="btn" id="b-promo" title="직급 연차 기준으로 연도별 승진 심사 대상자를 봅니다">승진 대상</button>
-      <button class="btn" id="b-ev" title="연도별 인사평가 결과를 붙여 넣어 등록합니다">평가 넣기</button>
-      <button class="btn" id="b-cert" title="자격 취득 현황을 붙여 넣어 사람별 자격을 등록합니다">자격 넣기</button>
       <button class="btn primary" id="b-pub" hidden>경영진 공개</button>
       <button class="btn" id="b-theme" type="button"></button><button class="btn" id="b-logout" hidden>로그아웃</button>
     </div>
@@ -361,7 +359,8 @@ const evTxt = p => Object.keys(evOf(p)).sort().map(y => y + " " + evOf(p)[y]).jo
 const isCt = p => (p.flags || []).includes("contract");
 const tagsOf = p => TAGS.filter(t => (p.flags || []).includes(t[0]));
 const RETIRE_AGE = 60;
-function isRetire(d, p){ return !!(d && p && !p.vacant && p.birth && canEval() && (+d.year || new Date().getFullYear()) - +p.birth === RETIRE_AGE); }
+function ageOf(d, p){ if (!p || p.vacant) return null; if (String(p.age || "").trim()) return +p.age; return p.birth ? (+d.year || new Date().getFullYear()) - +p.birth : null; }
+function isRetire(d, p){ return !!(d && p && !p.vacant && canEval() && ageOf(d, p) === RETIRE_AGE); }
 const tagTxt = (p, sep) => p.vacant ? "" : tagsOf(p).map(t => t[2]).join(sep || " ");
 function syncYears(d, name){
   // 기준연도만 채움. 직급 연차는 자동으로 바꾸지 않음 (매년 인사정보 넣기 또는 직접 수정)
@@ -588,7 +587,7 @@ function chipHtml(d, p, u, diff){
   const from = S.showMoves && diff && diff.from ? diff.from[p.id] : null;
   const cls = ["chip", JOBCLS[p.job] || "", p.vacant ? "vac" : "", isHead ? "head" : "", q && p.name.includes(q) ? "hit" : "", from ? "mv" : "", S.sel && S.sel.k === "p" && S.sel.id === p.id ? "sel" : ""].filter(Boolean).join(" ");
   const showBirth = !S.view;
-  const tip = [p.rank ? p.rank + (p.rankYears ? " " + p.rankYears + "년차" : "") : "", p.job, p.hired ? "입사 " + fmtYmd(p.hired) + " (근속 " + tenure(p.hired) + ")" : "", showBirth && p.birth ? p.birth + "년생(" + ((+d.year || new Date().getFullYear()) - +p.birth) + "세)" : "", tagTxt(p), isRetire(d, p) ? (+d.year) + "년 만 " + RETIRE_AGE + "세 정년" : "", certsOf(p).length ? "자격: " + certTxt(p) : "", canEval() && evTxt(p) ? "평가: " + evTxt(p) : "", from ? "이전 소속: " + from : "", p.note].filter(Boolean).join(" · ");
+  const tip = [p.rank ? p.rank + (p.rankYears ? " " + p.rankYears + "년차" : "") : "", p.job, p.hired ? "입사 " + fmtYmd(p.hired) + " (근속 " + tenure(p.hired) + ")" : "", showBirth && (p.birth || p.age) ? (p.birth ? p.birth + "년생" : "") + (ageOf(d, p) != null ? "(" + ageOf(d, p) + "세)" : "") : "", tagTxt(p), isRetire(d, p) ? (+d.year) + "년 " + RETIRE_AGE + "세 정년" : "", certsOf(p).length ? "자격: " + certTxt(p) : "", canEval() && evTxt(p) ? "평가: " + evTxt(p) : "", from ? "이전 소속: " + from : "", p.note].filter(Boolean).join(" · ");
   const mv = !!from;
   const mk = marks(p).replace("↔", "");
   return `<span class="${cls}${mv && !from ? " mv" : ""}" data-pid="${esc(p.id)}" draggable="${!S.readOnly}" title="${esc(tip)}">${mv ? `<b class="mvk">↔</b>` : ""}${mk ? `<b class="mk">${mk}</b>` : ""}${S.showRank && p.rank && !p.vacant ? `<span class="rk">${esc(p.rank)}</span>` : ""}${esc(pname(p))}${p.vacant ? "" : tagsOf(p).map(t => `<b class="ct ${t[3]}">${t[1]}</b>`).join("")}${isRetire(d, p) ? `<b class="ct rt">정년</b>` : ""}${S.showEval && canEval() && !p.vacant && evShort(d, p) ? `<b class="ev g${esc(evLast(p))}">${esc(evShort(d, p))}</b>` : ""}${S.showCert ? certBadges(p).map(b => `<b class="cf ${b.c}">${esc(b.t)}</b>`).join("") : ""}</span>`;
@@ -715,6 +714,7 @@ function personPane(d, p){
   <div class="fld"><label for="f-phired">입사일</label><input id="f-phired" type="date" value="${esc(p.hired || "")}"></div>
   ${p.hired ? `<p class="muted mini" style="margin:-2px 0 7px 78px">근속 ${tenure(p.hired)}</p>` : ""}
   <div class="fld"><label for="f-pbirth">생년</label><input id="f-pbirth" inputmode="numeric" maxlength="4" value="${esc(p.birth || "")}" placeholder="예: 1985"></div>
+  <div class="fld"><label for="f-page">나이</label><input id="f-page" inputmode="numeric" maxlength="3" value="${esc(p.age || "")}" placeholder="${p.birth ? esc("비우면 생년으로 계산: " + ((+d.year || new Date().getFullYear()) - +p.birth)) : "예: 41"}"></div>
   <div class="fld"><label for="f-pjob2">직군</label><select id="f-pjob2">${JOBS.map(j => `<option${j === p.job ? " selected" : ""}>${j}</option>`).join("")}</select></div>
   <div class="fld"><label for="f-punit">소속</label><select id="f-punit">${unitOptions(d, [], p.unit, true)}</select></div>
   ${(() => { const B = S.scen[S.base] && S.base !== S.cur ? S.scen[S.base].data : null; const b = B && linkPeople(B, d).c2b[p.id]; if (!B) return ""; if (!b) return `<p class="mvlist muted">‘${esc(S.scen[S.base].name)}’에는 없는 인원입니다.</p>`; return b.unit === p.unit ? "" : `<p class="mvlist"><b>↔ 부서이동</b> · ${esc(unitName(B, b.unit))} → ${esc(unitName(d, p.unit))} <span class="muted">(‘${esc(S.scen[S.base].name)}’ 대비)</span></p>`; })()}
@@ -933,6 +933,7 @@ function handleAct(act, el){
     case "ai-redo": aiSummary(true); break;
     case "do-import": doImport(); break;
     case "hr-preview": hrPreview(); break;
+    case "hr-tpl": hrTemplate(); break;
     case "hr-apply": hrApply(); break;
     case "cert-preview": certPreview(); break;
     case "ev-preview": evPreview(); break;
@@ -1106,7 +1107,7 @@ function pplRows(d){
   return d.people.filter(p => !p.vacant).map(p => {
     const m = String(p.hired || "").match(/^(\d{4})-(\d{2})-(\d{2})$/); const rd = refDate(), mo = m ? Math.max(0, (rd.getFullYear() - +m[1]) * 12 + (rd.getMonth() - (+m[2] - 1)) - (rd.getDate() < +m[3] ? 1 : 0)) : null;
     return {p, name: p.name, top: p.unit ? (top[p.unit] || "") : "미배치", unit: unitName(d, p.unit), org: p.unit ? (ord[p.unit] ?? 999) : 1000, rank: p.rank || "", rk: RANK_ORDER.indexOf(p.rank), ry: p.rankYears ? +p.rankYears : null, job: p.job || "",
-      birth: showBirth && p.birth ? +p.birth : null, age: showBirth && p.birth ? yr - +p.birth : null, hired: p.hired || "", mo, ten: p.hired ? tenure(p.hired) : "", cert: certShort(p), ev: showBirth ? evShort(d, p) : "", mk: (marks(p).replace("↔", "") + " " + tagTxt(p) + (isRetire(d, p) ? " 정년" : "")).trim()};
+      birth: showBirth && p.birth ? +p.birth : null, age: showBirth ? ageOf(d, p) : null, hired: p.hired || "", mo, ten: p.hired ? tenure(p.hired) : "", cert: certShort(p), ev: showBirth ? evShort(d, p) : "", mk: (marks(p).replace("↔", "") + " " + tagTxt(p) + (isRetire(d, p) ? " 정년" : "")).trim()};
   });
 }
 const PPL_COLS = [["org", "소속"], ["name", "이름"], ["rank", "직급"], ["ry", "년차", 1], ["job", "직무"], ["birth", "생년", 1, 1], ["age", "나이", 1, 1], ["hired", "입사일"], ["mo", "근속", 1], ["cert", "자격"], ["ev", "평가", 0, 1], ["mk", "표시"]];
@@ -1159,6 +1160,7 @@ document.addEventListener("input", e => {
   else if (u && id === "f-unote") mutate(d => { d.units.find(x => x.id === u.id).note = t.value; }, "unote" + u.id, live);
   else if (p && id === "f-pname") mutate(d => { d.people.find(x => x.id === p.id).name = t.value; }, "pname" + p.id, live);
   else if (p && id === "f-pbirth") mutate(d => { d.people.find(x => x.id === p.id).birth = t.value.replace(/[^0-9]/g, "").slice(0, 4); }, "pbirth" + p.id, live);
+  else if (p && id === "f-page") mutate(d => { const x = d.people.find(y => y.id === p.id), v = t.value.replace(/[^0-9]/g, "").slice(0, 3); if (v) x.age = v; else delete x.age; }, "page" + p.id, live);
   else if (p && id === "f-pry") mutate(d => { setRankYears(d, d.people.find(x => x.id === p.id), t.value); }, "pry" + p.id, live);
   else if (p && id === "f-prank") mutate(d => { const x = d.people.find(y => y.id === p.id), o = S.rk0 && S.rk0.id === p.id ? S.rk0 : {rank: x.rank, years: x.rankYears}, was = (o.rank || "").trim(), now = String(t.value || "").trim(); x.rank = t.value; if (x.vacant) return;
     if (was && RANK_ORDER.includes(was) && RANK_ORDER.includes(now) && RANK_ORDER.indexOf(now) > RANK_ORDER.indexOf(was)) { x.rankYears = "1"; delete x.rankSince; if (!o.told) { o.told = 1; return `${now} 승진으로 보고 직급 연차를 1년차로 바꿨습니다. 다르면 직급 연차를 고쳐 주세요.`; } }
@@ -1194,10 +1196,10 @@ $("#b-new").onclick = () => addScenario("새 조직안", blankData());
 $("#b-del").onclick = e => { if (!S.scen[S.cur]) return; if (!arm(e.target, "sdel", "한 번 더 누르면 삭제")) return; const n = S.scen[S.cur].name; deleteScenario(S.cur); toast("‘" + n + "’ 안을 삭제했습니다."); };
 $("#b-undo").onclick = undo; $("#b-redo").onclick = redo;
 $("#b-evshow").onclick = () => { S.showEval = !S.showEval; savePref(); render({keepPanel:true}); };
-$("#b-ev").onclick = openEval;
+
 $("#b-promo").onclick = () => { S.pr = S.pr || {all: false}; renderPromo(); };
 $("#b-certshow").onclick = () => { S.showCert = !S.showCert; savePref(); render({keepPanel:true}); };
-$("#b-cert").onclick = openCert;
+
 $("#b-rankshow").onclick = () => { S.showRank = !S.showRank; savePref(); render({keepPanel:true}); };
 function setPresent(on){ S.present = on; if (on) { S.sel = null; try { document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(() => {}); } catch (e) {} } else { try { document.fullscreenElement && document.exitFullscreen(); } catch (e) {} } render({}); }
 $("#b-present").onclick = () => setPresent(true);
@@ -1248,98 +1250,138 @@ function toBirth(t){
 const RANK_ORDER = ["사원","주임","선임","대리","과장","책임","차장","부장","수석","이사","상무","전무","부사장","사장","대표이사"];
 const rankLv = r => RANK_ORDER.indexOf(String(r || "").trim());
 const nkey = n => String(n || "").replace(/[\s()（）]/g, "");
-let hrPlan = null;
+let hrPlan = null, hrRows = null;
+/* ---------- 인사정보 넣기 (통합 양식: 직급·연차·나이·생년·입사일·평가·자격) ---------- */
+function hrYears(d){ const y = +d.year || new Date().getFullYear(); return [y - 2, y - 1, y]; }
 function openHR(){
   if (!D() || S.readOnly) return;
-  $("#modal-root").innerHTML = `<div class="modal"><div class="box" style="width:min(680px,100%)"><b>인사정보 넣기</b>
-  <p class="muted mini" style="margin:0">엑셀에서 <b>제목 줄까지</b> 복사해 붙여 넣으세요. 제목은 <b>이름 · 직급 · 생년 · 입사일</b> 중 있는 것만 있어도 됩니다.<br>
-  예) <code>이름	직급	생년	입사일</code> / <code>홍길동	책임3년차	1985	2019-03-04</code> — 직급과 연차를 따로 쓰려면 ‘연차’ 칸을 두면 됩니다.</p>
-  <textarea id="m-hr" placeholder="이름	직급	생년	입사일"></textarea>
+  hrRows = null;
+  $("#modal-root").innerHTML = `<div class="modal"><div class="box" style="width:min(760px,100%)"><b>인사정보 넣기</b>
+  <p class="muted mini" style="margin:0">하나의 양식으로 <b>직급 · 직급연차 · 나이 · 생년 · 입사일 · 연도별 평가 · AICA · 기타자격</b>을 한 번에 넣습니다.<br>
+  ① <b>양식 내려받기</b>로 지금 안의 값이 채워진 엑셀을 받고 ② 고친 뒤 ③ 파일을 고르거나 표를 복사해 붙여 넣으세요. 이름 칸만 있으면 나머지 칸은 있는 것만 들어갑니다.</p>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" data-act="hr-tpl">양식 내려받기 (지금 안)</button><input type="file" id="m-hr-file" accept=".xlsx,.xls,.csv"></div>
+  <textarea id="m-hr" placeholder="이름	직급	직급연차	나이	생년	입사일	2025 평가	2026 평가	AICA	기타자격"></textarea>
   <label class="mini"><input type="checkbox" id="m-hr-all"> 모든 안에 적용 (기본: 지금 보고 있는 안에만)</label>
-  <p class="muted mini" style="margin:0">직급 연차는 붙여 넣은 값 그대로 들어갑니다 (연도별 자동 조정 없음). 모든 안에 적용할 때, 그 안에서 승진 표시된 사람은 직급·연차를 바꾸지 않습니다.</p>
-  <p class="muted mini" style="margin:0">생년·입사일은 모든 안에 같은 값이 들어갑니다. 비어 있는 칸과 목록에 없는 사람은 그대로 둡니다. 생년·나이는 보기 전용 계정에는 보이지 않습니다.</p>
+  <p class="muted mini" style="margin:0">넣은 값은 그 안에 고정됩니다. 해가 바뀌어도 자동으로 바뀌지 않고, 사람 칸에서 직접 고치면 바뀝니다.
+  빈칸은 그대로 두고, <b>-</b>를 넣으면 지웁니다. 평가 칸 제목은 ‘2026 평가’처럼 연도를 넣어 주세요. AICA는 L1~L4, 기타자격은 쉼표로 나눠 적습니다.
+  모든 안에 적용할 때 그 안에서 승진 표시된 사람은 직급·연차를 건너뜁니다.</p>
   <div id="m-hr-out"></div>
   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="close-modal">닫기</button><button class="btn" data-act="hr-preview">미리보기</button><button class="btn primary" data-act="hr-apply" id="m-hr-go" disabled>적용</button></div></div></div>`;
+  $("#m-hr").addEventListener("input", () => { hrRows = null; $("#m-hr-go").disabled = true; });
+  $("#m-hr-file").addEventListener("change", ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    loadXlsx().then(X => { const r = new FileReader(); r.onload = () => { try {
+      const wb = X.read(new Uint8Array(r.result), {type: "array", cellDates: false});
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      hrRows = X.utils.sheet_to_json(ws, {header: 1, raw: false, defval: ""}).map(c => c.map(x => String(x ?? "").trim()));
+      $("#m-hr").value = ""; hrPreview();
+    } catch (e) { toast("파일을 읽지 못했습니다. 엑셀(.xlsx) 또는 CSV 파일인지 확인해 주세요."); } }; r.readAsArrayBuffer(f); }).catch(() => toast("엑셀 기능을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요."));
+  });
   setTimeout(() => $("#m-hr").focus(), 0);
+}
+function hrTemplate(){
+  const d = D(); if (!d) return;
+  const ys = hrYears(d), nm = S.scen[S.cur] ? S.scen[S.cur].name : "조직안";
+  const head = ["소속", "이름", "직급", "직급연차", "나이", "생년", "입사일"].concat(ys.map(y => y + " 평가")).concat(["AICA", "기타자격"]);
+  const rows = d.people.filter(p => !p.vacant).map(p => {
+    const e = evOf(p), cs = certsOf(p), ai = cs.filter(c => /AICA/i.test(c.n)).sort((a, b) => gLv(b.g) - gLv(a.g))[0];
+    return [unitName(d, p.unit), p.name, p.rank || "", p.rankYears || "", p.age || "", p.birth || "", p.hired || ""].concat(ys.map(y => e[y] || "")).concat([ai ? ai.g : "", cs.filter(c => !/AICA/i.test(c.n)).map(c => (c.n + " " + (c.g || "")).trim()).join(", ")]);
+  });
+  loadXlsx().then(X => {
+    const ws = X.utils.aoa_to_sheet([head].concat(rows));
+    ws["!cols"] = head.map((h, i) => ({wch: i === 0 ? 16 : i === head.length - 1 ? 28 : 10}));
+    head.forEach((h, i) => { const a = X.utils.encode_cell({r: 0, c: i}); if (ws[a]) ws[a].s = {font: {bold: true, color: {rgb: "FFFFFF"}}, fill: {fgColor: {rgb: "1F2A44"}}, alignment: {horizontal: "center"}}; });
+    const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, "인사정보");
+    const f = ("인사정보양식_" + nm).replace(/[\\/:*?"<>|]/g, "_") + ".xlsx";
+    const buf = X.write(wb, {bookType: "xlsx", type: "array"});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([buf], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"})); a.download = f;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    toast("양식을 내려받았습니다. 고친 뒤 파일을 골라 넣으세요.");
+  }).catch(() => toast("엑셀 기능을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요."));
 }
 const RANK_RE = new RegExp("^(" + RANK_ORDER.slice().sort((a, b) => b.length - a.length).join("|") + ")");
 function parseRankCell(c){ const t = String(c || "").replace(/\s+/g, ""); const m = t.match(RANK_RE); if (!m) return null; const y = t.slice(m[1].length).match(/(\d+)/); return {rank: m[1], years: y ? y[1] : ""}; }
-function parseHR(text){
-  const rows = String(text || "").split(/\r?\n/).map(l => l.split(/\t|\s{2,}|,/).map(x => x.trim())).filter(c => c.some(Boolean));
-  if (!rows.length) return [];
-  const hd = rows[0], out = [];
-  if (hd.some(c => /^(이름|성명)/.test(c))) {
-    const m = {};
-    hd.forEach((c, i) => {
-      if (/^(이름|성명)/.test(c)) m.name = i;
-      else if (/^(연차|년차|직급\s*연차수?)$/.test(c) && m.rank !== undefined) m.years = i;
-      else if (/직급|직위/.test(c)) m.rank = i;
-      else if (/^(연차|년차)$/.test(c)) m.years = i;
-      else if (/생년|출생|생일/.test(c)) m.birth = i;
-      else if (/입사/.test(c)) m.hired = i;
-    });
-    rows.slice(1).forEach(r => {
-      const name = r[m.name]; if (!name) return;
-      const o = {name, key: nkey(name)};
-      if (m.rank !== undefined && r[m.rank]) { const x = parseRankCell(r[m.rank]); if (x) { o.rank = x.rank; o.years = x.years; } else o.bad = (o.bad || []).concat("직급"); }
-      if (m.years !== undefined && r[m.years] && o.rank) o.years = String(r[m.years]).replace(/[^0-9]/g, "");
-      if (m.birth !== undefined && r[m.birth]) { o.birth = toBirth(r[m.birth]); if (!o.birth) o.bad = (o.bad || []).concat("생년"); }
-      if (m.hired !== undefined && r[m.hired]) { o.hired = toYmd(r[m.hired]); if (!o.hired) o.bad = (o.bad || []).concat("입사일"); }
-      out.push(o);
-    });
-    return out;
-  }
-  rows.forEach(r => {
-    const name = r[0]; if (!name || !r.slice(1).some(Boolean)) return;
-    const o = {name, key: nkey(name)}, dates = [];
-    r.slice(1).forEach(c => {
-      if (!c) return;
-      const rk = parseRankCell(c); if (rk) { o.rank = rk.rank; o.years = rk.years; return; }
-      if (/년생$/.test(c) || /^\d{2}$/.test(c) || /^\d{4}$/.test(c)) { o.birth = toBirth(c); return; }
-      const d = toYmd(c); if (d) dates.push(d); else o.bad = (o.bad || []).concat(c);
-    });
-    dates.sort();
-    if (dates.length >= 2) { o.birth = o.birth || dates[0].slice(0, 4); o.hired = dates[dates.length - 1]; }
-    else if (dates.length === 1) o.hired = dates[0];
+function hrTextRows(text){ return String(text || "").replace(/ /g, " ").split(/\r?\n/).map(l => (l.includes("\t") ? l.split("\t") : l.split(/\s{2,}|,(?![^"]*")/)).map(x => x.trim())).filter(c => c.some(Boolean)); }
+function parseHR(rows){
+  const hi = rows.findIndex(r => r.some(c => /^(이름|성명)$/.test(c.replace(/\s/g, ""))));
+  if (hi < 0) return {err: "제목 줄(이름 칸이 있는 줄)을 찾지 못했습니다. 제목 줄까지 넣어 주세요."};
+  const hd = rows[hi], m = {ev: {}}, cols = [];
+  hd.forEach((c0, i) => {
+    const c = c0.replace(/\s/g, ""), y = c.match(/(20\d{2})/);
+    if (/^(이름|성명)$/.test(c)) { m.name = i; cols.push("이름"); }
+    else if (y && !/입사|생년|출생/.test(c)) { m.ev[y[1]] = i; cols.push(y[1] + " 평가"); }
+    else if (/AICA/i.test(c)) { m.aica = i; cols.push("AICA"); }
+    else if (/자격/.test(c)) { m.cert = i; cols.push("기타자격"); }
+    else if (/연차|년차/.test(c)) { m.years = i; cols.push("직급연차"); }
+    else if (/직급|직위/.test(c)) { m.rank = i; cols.push("직급"); }
+    else if (/^(나이|연령|만나이)/.test(c)) { m.age = i; cols.push("나이"); }
+    else if (/생년|출생|생일/.test(c)) { m.birth = i; cols.push("생년"); }
+    else if (/입사/.test(c)) { m.hired = i; cols.push("입사일"); }
+  });
+  const out = [];
+  rows.slice(hi + 1).forEach(r => {
+    const name = String(r[m.name] || "").trim(); if (!name) return;
+    const o = {name, key: nkey(name), set: {}, bad: []}, v = k => m[k] !== undefined ? String(r[m[k]] || "").trim() : "";
+    const clr = s => s === "-" || s === "–";
+    if (v("rank")) { if (clr(v("rank"))) { o.set.rank = ""; o.set.years = ""; } else { const x = parseRankCell(v("rank")); if (x) { o.set.rank = x.rank; if (x.years) o.set.years = x.years; } else o.bad.push("직급"); } }
+    if (v("years")) { if (clr(v("years"))) o.set.years = ""; else { const n = v("years").replace(/[^0-9]/g, ""); if (n) o.set.years = n; else o.bad.push("직급연차"); } }
+    if (v("age")) { if (clr(v("age"))) o.set.age = ""; else { const n = v("age").replace(/[^0-9]/g, ""); if (n && +n > 10 && +n < 100) o.set.age = n; else o.bad.push("나이"); } }
+    if (v("birth")) { if (clr(v("birth"))) o.set.birth = ""; else { const b = toBirth(v("birth")); if (b) o.set.birth = b; else o.bad.push("생년"); } }
+    if (v("hired")) { if (clr(v("hired"))) o.set.hired = ""; else { const h = toYmd(v("hired")); if (h) o.set.hired = h; else o.bad.push("입사일"); } }
+    Object.entries(m.ev).forEach(([y, i]) => { const g = String(r[i] || "").trim().toUpperCase(); if (!g) return; if (clr(g)) (o.set.ev = o.set.ev || {})[y] = null; else if (/^[SABCD][+-]?$/.test(g)) (o.set.ev = o.set.ev || {})[y] = g; else o.bad.push(y + " 평가"); });
+    if (v("aica")) { if (clr(v("aica"))) o.set.aica = ""; else { const g = v("aica").toUpperCase().match(/L\s*([1-4])/); if (g) o.set.aica = "L" + g[1]; else o.bad.push("AICA"); } }
+    if (v("cert")) o.set.cert = clr(v("cert")) ? [] : v("cert").split(/[,，\/]/).map(s => s.trim()).filter(Boolean);
     out.push(o);
   });
-  return out;
+  return {cols, list: out};
+}
+const HR_LBL = {rank: "직급", years: "직급연차", age: "나이", birth: "생년", hired: "입사일", ev: "평가", aica: "AICA", cert: "기타자격"};
+function hrChanges(p, set, skipRank){
+  const c = {};
+  if (!skipRank && set.rank !== undefined && set.rank !== (p.rank || "")) c.rank = set.rank;
+  if (!skipRank && set.years !== undefined && set.years !== String(p.rankYears || "")) c.years = set.years;
+  ["age", "birth", "hired"].forEach(k => { if (set[k] !== undefined && set[k] !== String(p[k] || "")) c[k] = set[k]; });
+  if (set.ev) { const e = evOf(p); if (Object.entries(set.ev).some(([y, g]) => (e[y] || null) !== g)) c.ev = set.ev; }
+  const cs = certsOf(p);
+  if (set.aica !== undefined) { const ai = cs.filter(x => /AICA/i.test(x.n)).sort((a, b) => gLv(b.g) - gLv(a.g))[0]; if ((ai ? ai.g : "") !== set.aica) c.aica = set.aica; }
+  if (set.cert) { const now = cs.filter(x => !/AICA/i.test(x.n)).map(x => (x.n + " " + (x.g || "")).trim()); if (now.join("|") !== set.cert.join("|")) c.cert = set.cert; }
+  return c;
 }
 function hrPreview(){
-  const list = parseHR($("#m-hr").value);
-  if (!list.length) { $("#m-hr-out").innerHTML = `<p class="mini" style="color:var(--accent)">읽을 수 있는 줄이 없습니다. 제목 줄(이름·직급·생년·입사일)까지 복사해 붙여 넣어 주세요.</p>`; $("#m-hr-go").disabled = true; return; }
-  const lookup = {}; list.forEach(x => lookup[x.key] = x);
+  const rows = hrRows || hrTextRows($("#m-hr").value);
+  const r = rows.length ? parseHR(rows) : {err: "넣을 내용이 없습니다. 파일을 고르거나 표를 붙여 넣어 주세요."};
+  if (r.err || !r.list.length) { $("#m-hr-out").innerHTML = `<p class="mini" style="color:var(--accent)">${esc(r.err || "이름이 있는 줄이 없습니다.")}</p>`; $("#m-hr-go").disabled = true; return; }
+  const lookup = {}; r.list.forEach(x => lookup[x.key] = x);
   const ids = $("#m-hr-all").checked ? scenList().map(x => x[0]) : [S.cur];
-  const plan = {ids, changes: {}}, matched = new Set(), promo = [], cnt = {rank: 0, birth: 0, hired: 0};
+  const plan = {ids, changes: {}}, matched = new Set(), dup = new Set(), promo = [], cnt = {};
   ids.forEach(sid => {
     plan.changes[sid] = [];
-    S.scen[sid].data.people.forEach(p => {
-      if (p.vacant) return;
+    const ps = S.scen[sid].data.people.filter(p => !p.vacant);
+    ps.forEach(p => {
       const x = lookup[nkey(p.name)] || lookup[nkey(String(p.name).replace(/\(.*?\)/g, ""))]; if (!x) return;
+      if (ps.filter(q => nkey(q.name) === nkey(p.name)).length > 1) { dup.add(p.name); return; }
       matched.add(x.key);
-      const c = {pid: p.id};
-      if (x.rank) {
-        const cur = (p.rank || "").trim(), curY = String(p.rankYears || "");
-        const rank = x.rank, years = x.years || "";
-        const promoted = ids.length > 1 && (((p.flags || []).includes("promo") && cur && cur !== x.rank) || (cur && rankLv(cur) > rankLv(x.rank) && rankLv(x.rank) >= 0));
-        if (promoted) promo.push(p.name + "(" + cur + ", " + S.scen[sid].name + ")");
-        else if (rank !== cur || years !== curY) { c.rank = rank; c.years = years; cnt.rank++; }
-      }
-      if (x.birth && x.birth !== p.birth) { c.birth = x.birth; cnt.birth++; }
-      if (x.hired && x.hired !== p.hired) { c.hired = x.hired; cnt.hired++; }
-      if (c.rank !== undefined || c.birth || c.hired) plan.changes[sid].push(c);
+      const cur = (p.rank || "").trim();
+      const skip = ids.length > 1 && x.set.rank && cur && cur !== x.set.rank && ((p.flags || []).includes("promo") || (rankLv(cur) > rankLv(x.set.rank) && rankLv(x.set.rank) >= 0));
+      if (skip) promo.push(p.name + "(" + cur + ", " + S.scen[sid].name + ")");
+      const c = hrChanges(p, x.set, skip);
+      if (Object.keys(c).length) { c.pid = p.id; plan.changes[sid].push(c); Object.keys(c).forEach(k => { if (k !== "pid") cnt[k] = (cnt[k] || 0) + 1; }); }
     });
   });
   hrPlan = plan;
-  const miss = list.filter(x => !matched.has(x.key)).map(x => x.name);
-  const bad = list.filter(x => x.bad).map(x => x.name + "(" + x.bad.join("·") + ")");
-  const n = cnt.rank + cnt.birth + cnt.hired;
-  $("#m-hr-out").innerHTML = `<p class="mini"><b>변경 ${n}건</b> · 직급 ${cnt.rank} · 생년 ${cnt.birth} · 입사일 ${cnt.hired} <span class="muted">(안별 합계)</span> · 조직도에 없는 이름 ${miss.length}명</p>
-   ${promo.length ? `<p class="mini muted" style="margin:0 0 4px">승진 표시라 건너뜀: ${promo.map(esc).join(", ")}</p>` : ""}
-   ${miss.length ? `<p class="mini muted" style="margin:0 0 4px">건너뛴 이름: ${miss.map(esc).join(", ")}</p>` : ""}
-   ${bad.length ? `<p class="mini" style="margin:0 0 4px;color:var(--accent)">형식을 읽지 못한 칸: ${bad.map(esc).join(", ")}</p>` : ""}
-   <div class="tblwrap" style="max-height:220px;overflow:auto"><table><thead><tr><th>이름</th><th>직급(입력값)</th><th>생년</th><th>입사일</th><th>근속</th></tr></thead><tbody>
-   ${list.filter(x => matched.has(x.key)).map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.rank ? x.rank + (x.years ? " " + x.years + "년차" : "") : "-")}</td><td>${esc(x.birth || "-")}</td><td>${esc(x.hired ? fmtYmd(x.hired) : "-")}</td><td>${esc(x.hired ? tenure(x.hired) : "-")}</td></tr>`).join("")}</tbody></table></div>`;
+  const miss = r.list.filter(x => !matched.has(x.key) && ![...dup].some(n => nkey(n) === x.key)).map(x => x.name);
+  const bad = r.list.filter(x => x.bad.length).map(x => x.name + "(" + x.bad.join("·") + ")");
+  const n = Object.values(plan.changes).reduce((s, a) => s + a.length, 0);
+  const cur = plan.changes[S.cur] || plan.changes[ids[0]] || [];
+  const pn = id => { const p = (S.scen[ids.includes(S.cur) ? S.cur : ids[0]].data.people.find(q => q.id === id)); return p ? p.name : ""; };
+  const desc = c => Object.keys(c).filter(k => k !== "pid").map(k => k === "ev" ? Object.entries(c.ev).map(([y, g]) => y + " " + (g || "삭제")).join(" ") : k === "cert" ? "기타자격 " + (c.cert.join(", ") || "삭제") : HR_LBL[k] + " " + (c[k] === "" ? "삭제" : c[k])).join(" · ");
+  $("#m-hr-out").innerHTML = `<p class="mini"><b>바꿀 사람 ${n}명</b> <span class="muted">(${ids.length > 1 ? ids.length + "개 안 합계" : "지금 안"})</span> · 읽은 칸: ${esc(r.cols.join(", "))}<br>
+   ${Object.entries(cnt).map(([k, v]) => esc(HR_LBL[k]) + " " + v).join(" · ") || "바뀌는 값이 없습니다."}</p>
+   ${promo.length ? `<p class="mini muted" style="margin:0 0 4px">승진 표시라 직급·연차 건너뜀: ${promo.map(esc).join(", ")}</p>` : ""}
+   ${miss.length ? `<p class="mini muted" style="margin:0 0 4px">조직도에 없는 이름 ${miss.length}명: ${miss.map(esc).join(", ")}</p>` : ""}
+   ${dup.size ? `<p class="mini" style="margin:0 0 4px;color:var(--accent)">같은 이름이 여럿이라 건너뜀: ${[...dup].map(esc).join(", ")}</p>` : ""}
+   ${bad.length ? `<p class="mini" style="margin:0 0 4px;color:var(--accent)">형식을 읽지 못한 칸(그 칸만 건너뜀): ${bad.map(esc).join(", ")}</p>` : ""}
+   ${cur.length ? `<div class="tblwrap" style="max-height:220px;overflow:auto"><table><thead><tr><th>이름</th><th>바뀌는 내용${ids.length > 1 ? " (지금 안 기준)" : ""}</th></tr></thead><tbody>${cur.map(c => `<tr><td>${esc(pn(c.pid))}</td><td>${esc(desc(c))}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   $("#m-hr-go").disabled = !n;
 }
 /* ---------- 승진 대상 ---------- */
@@ -1499,10 +1541,23 @@ function hrApply(){
   hrPlan.ids.forEach(sid => {
     const ch = hrPlan.changes[sid]; if (!ch || !ch.length || !S.scen[sid]) return;
     const h = H(sid); h.u.push(JSON.stringify(S.scen[sid].data)); if (h.u.length > 80) h.u.shift(); h.r = []; h.key = null;
-    ch.forEach(c => { const p = S.scen[sid].data.people.find(x => x.id === c.pid); if (!p) return; if (c.rank !== undefined) { p.rank = c.rank; p.rankYears = c.years; delete p.rankSince; } if (c.birth) p.birth = c.birth; if (c.hired) p.hired = c.hired; n++; });
+    ch.forEach(c => {
+      const p = S.scen[sid].data.people.find(x => x.id === c.pid); if (!p) return;
+      if (c.rank !== undefined) p.rank = c.rank;
+      if (c.years !== undefined) { p.rankYears = c.years; delete p.rankSince; }
+      ["age", "birth", "hired"].forEach(k => { if (c[k] !== undefined) { if (c[k] === "") delete p[k]; else p[k] = c[k]; } });
+      if (c.ev) { const e = Object.assign({}, evOf(p)); Object.entries(c.ev).forEach(([y, g]) => { if (g) e[y] = g; else delete e[y]; }); p.evals = e; }
+      if (c.aica !== undefined || c.cert) {
+        let cs = certsOf(p).map(x => Object.assign({}, x));
+        if (c.aica !== undefined) { const keep = cs.filter(x => /AICA/i.test(x.n) && x.g === c.aica); cs = cs.filter(x => !/AICA/i.test(x.n)).concat(c.aica ? (keep.length ? keep.slice(0, 1) : [{n: "AICA", g: c.aica}]) : []); }
+        if (c.cert) { const old = cs.filter(x => !/AICA/i.test(x.n)); cs = cs.filter(x => /AICA/i.test(x.n)).concat(c.cert.map(t => old.find(x => (x.n + " " + (x.g || "")).trim() === t) || {n: t, g: ""})); }
+        p.certs = cs;
+      }
+      n++;
+    });
     markDirty(sid);
   });
-  hrPlan = null; $("#modal-root").innerHTML = ""; render({}); toast(n + "명 분의 인사정보를 넣었습니다. 되돌리기로 안별 취소할 수 있습니다.");
+  hrPlan = null; hrRows = null; $("#modal-root").innerHTML = ""; render({}); toast(n + "명 분의 인사정보를 넣었습니다. 되돌리기로 안별 취소할 수 있습니다.");
 }
 $("#b-endprev").onclick = endPreview;
 function fmtDate(t){ if (!t) return ""; const d = new Date(t); return d.getFullYear() + "." + String(d.getMonth()+1).padStart(2,"0") + "." + String(d.getDate()).padStart(2,"0") + " " + String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0"); }
