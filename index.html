@@ -216,7 +216,7 @@ tr.l1 td{font-weight:700;background:var(--surface2)}
     <div class="grp">
       <select id="scen" aria-label="조직안 선택"></select>
       <input id="sname" aria-label="조직안 이름" placeholder="조직안 이름">
-      <label class="mini muted" id="syear-w" title="이 안이 어느 해의 조직인지 정합니다. 직급 연차가 1월 1일 기준으로 자동 계산됩니다">기준연도 <input id="syear" type="number" min="2000" max="2100" style="width:68px"></label>
+      <label class="mini muted" id="syear-w" title="이 안이 어느 해의 조직인지 정합니다 (정년·승진 대상 계산 기준). 직급 연차는 자동으로 바뀌지 않습니다">기준연도 <input id="syear" type="number" min="2000" max="2100" style="width:68px"></label>
       <button class="btn" id="b-dup" title="지금 보고 있는 안을 복사해 새 안으로 추가합니다">추가</button>
       <button class="btn" id="b-new" title="대표이사만 있는 빈 조직도를 새로 만듭니다">새 조직도</button>
       <button class="btn" id="b-del" title="지금 보고 있는 안을 삭제합니다">삭제</button>
@@ -364,15 +364,10 @@ const RETIRE_AGE = 60;
 function isRetire(d, p){ return !!(d && p && !p.vacant && p.birth && canEval() && (+d.year || new Date().getFullYear()) - +p.birth === RETIRE_AGE); }
 const tagTxt = (p, sep) => p.vacant ? "" : tagsOf(p).map(t => t[2]).join(sep || " ");
 function syncYears(d, name){
+  // 기준연도만 채움. 직급 연차는 자동으로 바꾸지 않음 (매년 인사정보 넣기 또는 직접 수정)
   if (!d) return; if (!d.year) d.year = scenYear(name);
-  const y = +d.year;
-  d.people.forEach(p => {
-    if (p.vacant) return;
-    if (p.rankSince) { const n = y - +p.rankSince + 1; p.rankYears = n >= 1 ? String(n) : ""; }
-    else if (String(p.rankYears || "").trim() && +p.rankYears > 0) p.rankSince = y - +p.rankYears + 1;
-  });
 }
-function setRankYears(d, p, n){ n = String(n || "").replace(/[^0-9]/g, ""); if (!n) { p.rankYears = ""; delete p.rankSince; return; } p.rankYears = n; p.rankSince = (+d.year || new Date().getFullYear()) - +n + 1; }
+function setRankYears(d, p, n){ n = String(n || "").replace(/[^0-9]/g, ""); p.rankYears = n; delete p.rankSince; }
 function autoReview(p){ if (p.vacant || !canEval()) return false; const r = PROMO.find(x => x.from === (p.rank || "").trim()); return !!r && (+p.rankYears || 0) >= r.years; }
 function marks(p){ return FLAGS.filter(f => (p.flags||[]).includes(f[0]) || (f[0] === "review" && autoReview(p))).map(f => f[1]).join(""); }
 function pname(p){ return p.vacant ? "채용예정" + (p.rank ? "(" + p.rank + ")" : "") : p.name; }
@@ -1165,12 +1160,12 @@ document.addEventListener("input", e => {
   else if (p && id === "f-pname") mutate(d => { d.people.find(x => x.id === p.id).name = t.value; }, "pname" + p.id, live);
   else if (p && id === "f-pbirth") mutate(d => { d.people.find(x => x.id === p.id).birth = t.value.replace(/[^0-9]/g, "").slice(0, 4); }, "pbirth" + p.id, live);
   else if (p && id === "f-pry") mutate(d => { setRankYears(d, d.people.find(x => x.id === p.id), t.value); }, "pry" + p.id, live);
-  else if (p && id === "f-prank") mutate(d => { const x = d.people.find(y => y.id === p.id), o = S.rk0 && S.rk0.id === p.id ? S.rk0 : {rank: x.rank, since: x.rankSince}, was = (o.rank || "").trim(), now = String(t.value || "").trim(); x.rank = t.value; if (x.vacant) return;
-    if (was && RANK_ORDER.includes(was) && RANK_ORDER.includes(now) && RANK_ORDER.indexOf(now) > RANK_ORDER.indexOf(was)) { x.rankSince = +d.year || new Date().getFullYear(); x.rankYears = "1"; if (!o.told) { o.told = 1; return `${now} 승진으로 보고 ${x.rankSince}년 1년차로 시작합니다. 다르면 직급 연차를 고쳐 주세요.`; } }
-    else if (o.since) { x.rankSince = o.since; o.told = 0; } }, "prank" + p.id, live);
+  else if (p && id === "f-prank") mutate(d => { const x = d.people.find(y => y.id === p.id), o = S.rk0 && S.rk0.id === p.id ? S.rk0 : {rank: x.rank, years: x.rankYears}, was = (o.rank || "").trim(), now = String(t.value || "").trim(); x.rank = t.value; if (x.vacant) return;
+    if (was && RANK_ORDER.includes(was) && RANK_ORDER.includes(now) && RANK_ORDER.indexOf(now) > RANK_ORDER.indexOf(was)) { x.rankYears = "1"; delete x.rankSince; if (!o.told) { o.told = 1; return `${now} 승진으로 보고 직급 연차를 1년차로 바꿨습니다. 다르면 직급 연차를 고쳐 주세요.`; } }
+    else if (o.years !== undefined) { x.rankYears = o.years; o.told = 0; } }, "prank" + p.id, live);
   else if (p && id === "f-pnote") mutate(d => { d.people.find(x => x.id === p.id).note = t.value; }, "pnote" + p.id, live);
 });
-document.addEventListener("focusin", e => { if (e.target && e.target.id === "f-prank" && S.sel && S.sel.k === "p") { const d = D(), p = d && d.people.find(y => y.id === S.sel.id); if (p) S.rk0 = {id: p.id, rank: p.rank, since: p.rankSince}; } });
+document.addEventListener("focusin", e => { if (e.target && e.target.id === "f-prank" && S.sel && S.sel.k === "p") { const d = D(), p = d && d.people.find(y => y.id === S.sel.id); if (p) S.rk0 = {id: p.id, rank: p.rank, years: p.rankYears}; } });
 document.addEventListener("change", e => {
   const t = e.target, id = t.id, d = D();
   if (id === "scen") { S.cur = t.value; S.sel = null; { const nb = nowBaseId(S.cur), pre = scPre(S.cur); if (nb && nb !== S.cur) S.base = nb; else { const o = scenList().find(([id]) => id !== S.cur && scPre(id) === pre); if (o) S.base = o[0]; } } if (S.base === S.cur) S.base = null; savePref(); render({}); return; }
@@ -1192,7 +1187,7 @@ document.addEventListener("change", e => {
 });
 
 /* header controls */
-$("#syear").addEventListener("change", e => { const v = +e.target.value; if (!S.scen[S.cur] || S.readOnly || !(v >= 2000 && v <= 2100)) { render({keepPanel:true}); return; } if (v === +S.scen[S.cur].data.year) return; mutate(d => { const old = d.year; d.year = v; syncYears(d); return v !== old ? `기준연도를 ${v}년으로 바꿨습니다. 직급 연차가 ${v - old > 0 ? "+" : ""}${v - old}년 자동 조정됐습니다.` : ""; }, null, {keepPanel:true}); });
+$("#syear").addEventListener("change", e => { const v = +e.target.value; if (!S.scen[S.cur] || S.readOnly || !(v >= 2000 && v <= 2100)) { render({keepPanel:true}); return; } if (v === +S.scen[S.cur].data.year) return; mutate(d => { const old = d.year; d.year = v; return v !== old ? `기준연도를 ${v}년으로 바꿨습니다. 직급 연차는 그대로입니다.` : ""; }, null, {keepPanel:true}); });
 $("#sname").addEventListener("input", e => { const s = S.scen[S.cur]; if (!s || S.readOnly) return; s.name = e.target.value; markDirty(S.cur); const o = $("#scen").selectedOptions[0]; if (o) o.textContent = s.name || "이름 없는 안"; });
 $("#b-dup").onclick = () => { const s = S.scen[S.cur]; if (s) { addScenario(s.name + " 복사본", clone(s.data), s.note); toast("추가했습니다. 이제 복사본에서 작업합니다."); } };
 $("#b-new").onclick = () => addScenario("새 조직안", blankData());
@@ -1260,8 +1255,8 @@ function openHR(){
   <p class="muted mini" style="margin:0">엑셀에서 <b>제목 줄까지</b> 복사해 붙여 넣으세요. 제목은 <b>이름 · 직급 · 생년 · 입사일</b> 중 있는 것만 있어도 됩니다.<br>
   예) <code>이름	직급	생년	입사일</code> / <code>홍길동	책임3년차	1985	2019-03-04</code> — 직급과 연차를 따로 쓰려면 ‘연차’ 칸을 두면 됩니다.</p>
   <textarea id="m-hr" placeholder="이름	직급	생년	입사일"></textarea>
-  <label class="mini"><input type="checkbox" id="m-hr-all" checked> 모든 안에 적용 (끄면 지금 보고 있는 안에만)</label>
-  <label class="mini">붙여 넣은 직급 연차는 <input id="m-hr-y" type="number" value="${new Date().getFullYear()}" style="width:70px"> 년 기준 — 기준연도가 다른 안은 연차가 자동으로 맞춰집니다 (그 안에서 승진한 사람은 승진 직급 1년차)</label>
+  <label class="mini"><input type="checkbox" id="m-hr-all"> 모든 안에 적용 (기본: 지금 보고 있는 안에만)</label>
+  <p class="muted mini" style="margin:0">직급 연차는 붙여 넣은 값 그대로 들어갑니다 (연도별 자동 조정 없음). 모든 안에 적용할 때, 그 안에서 승진 표시된 사람은 직급·연차를 바꾸지 않습니다.</p>
   <p class="muted mini" style="margin:0">생년·입사일은 모든 안에 같은 값이 들어갑니다. 비어 있는 칸과 목록에 없는 사람은 그대로 둡니다. 생년·나이는 보기 전용 계정에는 보이지 않습니다.</p>
   <div id="m-hr-out"></div>
   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="close-modal">닫기</button><button class="btn" data-act="hr-preview">미리보기</button><button class="btn primary" data-act="hr-apply" id="m-hr-go" disabled>적용</button></div></div></div>`;
@@ -1315,11 +1310,9 @@ function hrPreview(){
   if (!list.length) { $("#m-hr-out").innerHTML = `<p class="mini" style="color:var(--accent)">읽을 수 있는 줄이 없습니다. 제목 줄(이름·직급·생년·입사일)까지 복사해 붙여 넣어 주세요.</p>`; $("#m-hr-go").disabled = true; return; }
   const lookup = {}; list.forEach(x => lookup[x.key] = x);
   const ids = $("#m-hr-all").checked ? scenList().map(x => x[0]) : [S.cur];
-  const baseY = +$("#m-hr-y").value || new Date().getFullYear();
   const plan = {ids, changes: {}}, matched = new Set(), promo = [], cnt = {rank: 0, birth: 0, hired: 0};
   ids.forEach(sid => {
     plan.changes[sid] = [];
-    const sy = +S.scen[sid].data.year || scenYear(S.scen[sid].name), next = sy > baseY;
     S.scen[sid].data.people.forEach(p => {
       if (p.vacant) return;
       const x = lookup[nkey(p.name)] || lookup[nkey(String(p.name).replace(/\(.*?\)/g, ""))]; if (!x) return;
@@ -1327,12 +1320,10 @@ function hrPreview(){
       const c = {pid: p.id};
       if (x.rank) {
         const cur = (p.rank || "").trim(), curY = String(p.rankYears || "");
-        let rank = x.rank, years = x.years;
-        const promoted = ((p.flags || []).includes("promo") && cur && cur !== x.rank) || (cur && rankLv(cur) > rankLv(x.rank) && rankLv(x.rank) >= 0);
-        let since = x.years ? baseY - +x.years + 1 : null;
-        if (next && promoted) { rank = cur; since = sy; promo.push(p.name + "(" + cur + " 1년차, " + S.scen[sid].name + ")"); }
-        years = since ? String(Math.max(1, sy - since + 1)) : "";
-        if (rank !== cur || years !== curY || (since && since !== +p.rankSince)) { c.rank = rank; c.years = years; c.since = since; cnt.rank++; }
+        const rank = x.rank, years = x.years || "";
+        const promoted = ids.length > 1 && (((p.flags || []).includes("promo") && cur && cur !== x.rank) || (cur && rankLv(cur) > rankLv(x.rank) && rankLv(x.rank) >= 0));
+        if (promoted) promo.push(p.name + "(" + cur + ", " + S.scen[sid].name + ")");
+        else if (rank !== cur || years !== curY) { c.rank = rank; c.years = years; cnt.rank++; }
       }
       if (x.birth && x.birth !== p.birth) { c.birth = x.birth; cnt.birth++; }
       if (x.hired && x.hired !== p.hired) { c.hired = x.hired; cnt.hired++; }
@@ -1344,7 +1335,7 @@ function hrPreview(){
   const bad = list.filter(x => x.bad).map(x => x.name + "(" + x.bad.join("·") + ")");
   const n = cnt.rank + cnt.birth + cnt.hired;
   $("#m-hr-out").innerHTML = `<p class="mini"><b>변경 ${n}건</b> · 직급 ${cnt.rank} · 생년 ${cnt.birth} · 입사일 ${cnt.hired} <span class="muted">(안별 합계)</span> · 조직도에 없는 이름 ${miss.length}명</p>
-   ${promo.length ? `<p class="mini muted" style="margin:0 0 4px">승진 직급 유지: ${promo.map(esc).join(", ")}</p>` : ""}
+   ${promo.length ? `<p class="mini muted" style="margin:0 0 4px">승진 표시라 건너뜀: ${promo.map(esc).join(", ")}</p>` : ""}
    ${miss.length ? `<p class="mini muted" style="margin:0 0 4px">건너뛴 이름: ${miss.map(esc).join(", ")}</p>` : ""}
    ${bad.length ? `<p class="mini" style="margin:0 0 4px;color:var(--accent)">형식을 읽지 못한 칸: ${bad.map(esc).join(", ")}</p>` : ""}
    <div class="tblwrap" style="max-height:220px;overflow:auto"><table><thead><tr><th>이름</th><th>직급(입력값)</th><th>생년</th><th>입사일</th><th>근속</th></tr></thead><tbody>
@@ -1508,7 +1499,7 @@ function hrApply(){
   hrPlan.ids.forEach(sid => {
     const ch = hrPlan.changes[sid]; if (!ch || !ch.length || !S.scen[sid]) return;
     const h = H(sid); h.u.push(JSON.stringify(S.scen[sid].data)); if (h.u.length > 80) h.u.shift(); h.r = []; h.key = null;
-    ch.forEach(c => { const p = S.scen[sid].data.people.find(x => x.id === c.pid); if (!p) return; if (c.rank !== undefined) { p.rank = c.rank; p.rankYears = c.years; if (c.since) p.rankSince = c.since; else delete p.rankSince; } if (c.birth) p.birth = c.birth; if (c.hired) p.hired = c.hired; n++; });
+    ch.forEach(c => { const p = S.scen[sid].data.people.find(x => x.id === c.pid); if (!p) return; if (c.rank !== undefined) { p.rank = c.rank; p.rankYears = c.years; delete p.rankSince; } if (c.birth) p.birth = c.birth; if (c.hired) p.hired = c.hired; n++; });
     markDirty(sid);
   });
   hrPlan = null; $("#modal-root").innerHTML = ""; render({}); toast(n + "명 분의 인사정보를 넣었습니다. 되돌리기로 안별 취소할 수 있습니다.");
