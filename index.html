@@ -1272,7 +1272,7 @@ function openHR(){
   <textarea id="m-hr" placeholder="이름	직급	직급연차	생년	입사일	2025 평가	2026 평가	AICA	기타자격"></textarea>
   <label class="mini"><input type="checkbox" id="m-hr-all"> 모든 안에 적용 (기본: 지금 보고 있는 안에만)</label>
   <p class="muted mini" style="margin:0">넣은 값은 그 안에 고정되고, 사람 칸에서 직접 고치면 바뀝니다. 나이는 그 안의 기준연도에서 생년을 빼서 보여 줍니다.
-  빈칸은 그대로 두고, <b>-</b>를 넣으면 지웁니다. 평가 칸 제목은 ‘2026 평가’처럼 연도를 넣어 주세요. AICA는 L1~L4, 기타자격은 쉼표로 나눠 적습니다.
+  빈칸은 그대로 두고, <b>-</b>를 넣으면 지웁니다. 평가 칸 제목은 ‘2026 평가’처럼 연도를 넣어 주세요. AICA는 L1~L4(자격번호·취득일 칸은 있으면 함께 넣음), 기타자격은 쉼표로 나눠 적습니다.
   모든 안에 적용할 때 그 안에서 승진 표시된 사람은 직급·연차를 건너뜁니다.</p>
   <div id="m-hr-out"></div>
   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="close-modal">닫기</button><button class="btn" data-act="hr-preview">미리보기</button><button class="btn primary" data-act="hr-apply" id="m-hr-go" disabled>적용</button></div></div></div>`;
@@ -1291,10 +1291,10 @@ function openHR(){
 function hrTemplate(){
   const d = D(); if (!d) return;
   const ys = hrYears(d), nm = S.scen[S.cur] ? S.scen[S.cur].name : "조직안";
-  const head = ["소속", "이름", "직급", "직급연차", "생년", "입사일"].concat(ys.map(y => y + " 평가")).concat(["AICA", "기타자격"]);
+  const head = ["소속", "이름", "직급", "직급연차", "생년", "입사일"].concat(ys.map(y => y + " 평가")).concat(["AICA", "AICA 자격번호", "AICA 취득일", "기타자격"]);
   const rows = d.people.filter(p => !p.vacant).map(p => {
     const e = evOf(p), cs = certsOf(p), ai = cs.filter(c => /AICA/i.test(c.n)).sort((a, b) => gLv(b.g) - gLv(a.g))[0];
-    return [unitName(d, p.unit), p.name, p.rank || "", p.rankYears || "", p.birth || "", p.hired || ""].concat(ys.map(y => e[y] || "")).concat([ai ? ai.g : "", cs.filter(c => !/AICA/i.test(c.n)).map(c => (c.n + " " + (c.g || "")).trim()).join(", ")]);
+    return [unitName(d, p.unit), p.name, p.rank || "", p.rankYears || "", p.birth || "", p.hired || ""].concat(ys.map(y => e[y] || "")).concat([ai ? ai.g : "", ai && ai.no || "", ai && ai.d || "", cs.filter(c => !/AICA/i.test(c.n)).map(c => (c.n + " " + (c.g || "")).trim()).join(", ")]);
   });
   loadXlsx().then(X => {
     const ws = X.utils.aoa_to_sheet([head].concat(rows));
@@ -1319,6 +1319,8 @@ function parseHR(rows){
     const c = c0.replace(/\s/g, ""), y = c.match(/(20\d{2})/);
     if (/^(이름|성명)$/.test(c)) { m.name = i; cols.push("이름"); }
     else if (y && !/입사|생년|출생/.test(c)) { m.ev[y[1]] = i; cols.push(y[1] + " 평가"); }
+    else if (/AICA/i.test(c) && /번호|No/i.test(c)) { m.aicaNo = i; cols.push("AICA 자격번호"); }
+    else if (/AICA/i.test(c) && /취득|일자|날짜|갱신/.test(c)) { m.aicaD = i; cols.push("AICA 취득일"); }
     else if (/AICA/i.test(c)) { m.aica = i; cols.push("AICA"); }
     else if (/자격/.test(c)) { m.cert = i; cols.push("기타자격"); }
     else if (/연차|년차/.test(c)) { m.years = i; cols.push("직급연차"); }
@@ -1336,13 +1338,13 @@ function parseHR(rows){
     if (v("birth")) { if (clr(v("birth"))) o.set.birth = ""; else { const b = toBirth(v("birth")); if (b) o.set.birth = b; else o.bad.push("생년"); } }
     if (v("hired")) { if (clr(v("hired"))) o.set.hired = ""; else { const h = toYmd(v("hired")); if (h) o.set.hired = h; else o.bad.push("입사일"); } }
     Object.entries(m.ev).forEach(([y, i]) => { const g = String(r[i] || "").trim().toUpperCase(); if (!g) return; if (clr(g)) (o.set.ev = o.set.ev || {})[y] = null; else if (/^[SABCD][+-]?$/.test(g)) (o.set.ev = o.set.ev || {})[y] = g; else o.bad.push(y + " 평가"); });
-    if (v("aica")) { if (clr(v("aica"))) o.set.aica = ""; else { const g = v("aica").toUpperCase().match(/L\s*([1-4])/); if (g) o.set.aica = "L" + g[1]; else o.bad.push("AICA"); } }
+    if (v("aica")) { if (clr(v("aica"))) o.set.aica = ""; else { const g = v("aica").toUpperCase().match(/L\s*([1-4])/); if (g) { o.set.aica = "L" + g[1]; if (v("aicaNo") && !clr(v("aicaNo"))) o.set.aicaNo = v("aicaNo"); if (v("aicaD") && !clr(v("aicaD"))) { const dd = toYmd(v("aicaD")); if (dd) o.set.aicaD = dd; else o.bad.push("AICA 취득일"); } } else o.bad.push("AICA"); } }
     if (v("cert")) o.set.cert = clr(v("cert")) ? [] : v("cert").split(/[,，\/]/).map(s => s.trim()).filter(Boolean);
     out.push(o);
   });
   return {cols, list: out};
 }
-const HR_LBL = {rank: "직급", years: "직급연차", birth: "생년", hired: "입사일", ev: "평가", aica: "AICA", cert: "기타자격"};
+const HR_LBL = {aicaNo: "AICA 번호", aicaD: "AICA 취득일", rank: "직급", years: "직급연차", birth: "생년", hired: "입사일", ev: "평가", aica: "AICA", cert: "기타자격"};
 function hrChanges(p, set, skipRank){
   const c = {};
   if (!skipRank && set.rank !== undefined && set.rank !== (p.rank || "")) c.rank = set.rank;
@@ -1350,7 +1352,8 @@ function hrChanges(p, set, skipRank){
   ["birth", "hired"].forEach(k => { if (set[k] !== undefined && set[k] !== String(p[k] || "")) c[k] = set[k]; });
   if (set.ev) { const e = evOf(p); if (Object.entries(set.ev).some(([y, g]) => (e[y] || null) !== g)) c.ev = set.ev; }
   const cs = certsOf(p);
-  if (set.aica !== undefined) { const ai = cs.filter(x => /AICA/i.test(x.n)).sort((a, b) => gLv(b.g) - gLv(a.g))[0]; if ((ai ? ai.g : "") !== set.aica) c.aica = set.aica; }
+  if (set.aica !== undefined) { const ai = cs.filter(x => /AICA/i.test(x.n)).sort((a, b) => gLv(b.g) - gLv(a.g))[0];
+    if ((ai ? ai.g : "") !== set.aica || (set.aicaNo && set.aicaNo !== (ai && ai.no || "")) || (set.aicaD && set.aicaD !== (ai && ai.d || ""))) { c.aica = set.aica; if (set.aicaNo) c.aicaNo = set.aicaNo; if (set.aicaD) c.aicaD = set.aicaD; } }
   if (set.cert) { const now = cs.filter(x => !/AICA/i.test(x.n)).map(x => (x.n + " " + (x.g || "")).trim()); if (now.join("|") !== set.cert.join("|")) c.cert = set.cert; }
   return c;
 }
@@ -1556,7 +1559,10 @@ function hrApply(){
       if (c.ev) { const e = Object.assign({}, evOf(p)); Object.entries(c.ev).forEach(([y, g]) => { if (g) e[y] = g; else delete e[y]; }); p.evals = e; }
       if (c.aica !== undefined || c.cert) {
         let cs = certsOf(p).map(x => Object.assign({}, x));
-        if (c.aica !== undefined) { const keep = cs.filter(x => /AICA/i.test(x.n) && x.g === c.aica); cs = cs.filter(x => !/AICA/i.test(x.n)).concat(c.aica ? (keep.length ? keep.slice(0, 1) : [{n: "AICA", g: c.aica}]) : []); }
+        if (c.aica !== undefined) { const keep = cs.filter(x => /AICA/i.test(x.n) && x.g === c.aica)[0];
+          const nx = c.aica ? Object.assign({n: "AICA", g: c.aica}, keep && !c.aicaNo && !c.aicaD ? keep : {}, c.aicaNo ? {no: c.aicaNo} : {}, c.aicaD ? {d: c.aicaD} : {}) : null;
+          if (nx && keep && c.aicaNo && !c.aicaD && keep.d && keep.no === c.aicaNo) nx.d = keep.d;
+          cs = cs.filter(x => !/AICA/i.test(x.n)).concat(nx ? [nx] : []); }
         if (c.cert) { const old = cs.filter(x => !/AICA/i.test(x.n)); cs = cs.filter(x => /AICA/i.test(x.n)).concat(c.cert.map(t => old.find(x => (x.n + " " + (x.g || "")).trim() === t) || {n: t, g: ""})); }
         p.certs = cs;
       }
