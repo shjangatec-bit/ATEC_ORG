@@ -364,8 +364,8 @@ const evTxt = p => Object.keys(evOf(p)).sort().map(y => y + " " + evOf(p)[y]).jo
 const isCt = p => (p.flags || []).includes("contract");
 const tagsOf = p => TAGS.filter(t => (p.flags || []).includes(t[0]));
 const RETIRE_AGE = 60;
-function ageOf(d, p){ if (!p || p.vacant || !p.birth) return null; return (+d.year || new Date().getFullYear()) - +p.birth; } // 나이 = 기준연도 - 생년
-function isRetire(d, p){ return !!(d && p && !p.vacant && canEval() && ageOf(d, p) === RETIRE_AGE); }
+function ageOf(d, p){ if (!p || p.vacant || !p.birth) return null; return new Date().getFullYear() - +p.birth; } // 나이 = 올해 - 생년 (안의 연도와 무관)
+function isRetire(d, p){ return !!(d && p && !p.vacant && p.birth && canEval() && (+d.year || new Date().getFullYear()) - +p.birth === RETIRE_AGE); } // 정년은 그 안의 기준연도에 60세가 되는 사람
 const tagTxt = (p, sep) => p.vacant ? "" : tagsOf(p).map(t => t[2]).join(sep || " ");
 function syncYears(d, name){
   // 기준연도만 채움. 직급 연차는 자동으로 바꾸지 않음 (매년 인사정보 넣기 또는 직접 수정)
@@ -1134,7 +1134,7 @@ function renderPpl(){
     <span class="row"><input id="ppl-q" placeholder="이름·조직·직급 찾기" value="${esc(st.q)}" style="width:200px" autocomplete="off"><button class="btn" data-act="ppl-copy">엑셀용 복사</button><button class="btn" data-act="close-modal">닫기</button></span></div>
     <div class="tblwrap" style="overflow:auto;max-height:70vh"><table class="ppl-tbl"><thead><tr><th class="num">#</th>${cols.map(c => `<th class="${c[2] ? "num" : ""}${st.k === c[0] ? " on" : ""}" data-act="ppl-sort" data-k="${c[0]}">${c[1]}${st.k === c[0] ? (st.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
     <tbody>${rows.map((r, i) => `<tr><td class="num muted">${i + 1}</td>${cols.map(c => `<td class="${c[2] ? "num" : ""}">${cell(r, c[0])}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length + 1}" class="muted">맞는 사람이 없습니다</td></tr>`}</tbody></table></div>
-    <p class="muted mini" style="margin:0">제목을 누르면 정렬됩니다 · 나이는 기준연도 − 생년 · 근속은 입사일부터 오늘까지</p></div></div>`;
+    <p class="muted mini" style="margin:0">제목을 누르면 정렬됩니다 · 나이는 올해 − 생년 (정년 표시는 그 안의 기준연도 기준) · 근속은 입사일부터 오늘까지</p></div></div>`;
   if (wasFocus) { const q = $("#ppl-q"); q.focus(); try { q.setSelectionRange(pos, pos); } catch (e) {} }
 }
 function pplTsv(){
