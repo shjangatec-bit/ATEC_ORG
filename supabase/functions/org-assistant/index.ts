@@ -98,7 +98,7 @@ Deno.serve(async (req) => {
       body: JSON.stringify({
         model: Deno.env.get("AI_CHAT_MODEL") ?? "claude-sonnet-5-5",
         max_tokens: 3000,
-        thinking: { type: "disabled" },
+        thinking: { type: Deno.env.get("AI_CHAT_THINKING") ?? "between_tools" }, // Sonnet 5.5: 생각 끄기 = between_tools
         system: [{ type: "text", text: SYSTEM(canEdit) }, { type: "text", text: "<data>\n" + context + "\n</data>" }],
         messages,
         ...(canEdit ? { tools: [TOOL] } : {}),
