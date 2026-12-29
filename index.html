@@ -1134,7 +1134,7 @@ function renderPpl(){
     <span class="row"><input id="ppl-q" placeholder="이름·조직·직급 찾기" value="${esc(st.q)}" style="width:200px" autocomplete="off"><button class="btn" data-act="ppl-copy">엑셀용 복사</button><button class="btn" data-act="close-modal">닫기</button></span></div>
     <div class="tblwrap" style="overflow:auto;max-height:70vh"><table class="ppl-tbl"><thead><tr><th class="num">#</th>${cols.map(c => `<th class="${c[2] ? "num" : ""}${st.k === c[0] ? " on" : ""}" data-act="ppl-sort" data-k="${c[0]}">${c[1]}${st.k === c[0] ? (st.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
     <tbody>${rows.map((r, i) => `<tr><td class="num muted">${i + 1}</td>${cols.map(c => `<td class="${c[2] ? "num" : ""}">${cell(r, c[0])}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length + 1}" class="muted">맞는 사람이 없습니다</td></tr>`}</tbody></table></div>
-    <p class="muted mini" style="margin:0">제목을 누르면 정렬됩니다 · 나이는 기준연도 − 생년 · 근속은 기준연도의 오늘 날짜 기준</p></div></div>`;
+    <p class="muted mini" style="margin:0">제목을 누르면 정렬됩니다 · 나이는 기준연도 − 생년 · 근속은 입사일부터 오늘까지</p></div></div>`;
   if (wasFocus) { const q = $("#ppl-q"); q.focus(); try { q.setSelectionRange(pos, pos); } catch (e) {} }
 }
 function pplTsv(){
@@ -1232,7 +1232,7 @@ $("#b-hr").onclick = openHR;
 $("#b-xlsx").onclick = exportXlsx;
 $("#b-ppl").onclick = () => { S.pt = S.pt || {k: "org", dir: 1, q: ""}; renderPpl(); };
 function fmtYmd(v){ const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[1] + "." + m[2] + "." + m[3] : String(v || ""); }
-function refDate(){ const t = new Date(), d = (typeof D === "function") && D(), y = d && +d.year || t.getFullYear(); return new Date(y, t.getMonth(), Math.min(t.getDate(), new Date(y, t.getMonth() + 1, 0).getDate())); }
+function refDate(){ const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); } // 근속: 안의 연도와 관계없이 오늘 기준
 function tenure(v){
   const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})$/); if (!m) return "-";
   const a = new Date(+m[1], +m[2] - 1, +m[3]), b = refDate();
