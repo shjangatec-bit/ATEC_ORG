@@ -45,6 +45,21 @@ header{background:var(--surface);border-bottom:1px solid var(--line2);padding-bl
 .btn{border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:5px 10px;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:var(--ink)}
 .btn:disabled{opacity:.4;cursor:default;border-color:var(--line)}
+#ai-fab{position:fixed;right:18px;bottom:18px;z-index:60;border:0;border-radius:22px;padding:10px 16px;background:var(--accent);color:var(--accent-ink);font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.18);cursor:pointer}
+#ai-panel{position:fixed;right:18px;bottom:18px;z-index:61;width:min(420px,calc(100vw - 36px));height:min(620px,calc(100vh - 90px));display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.22)}
+#ai-panel .ai-h{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line2)}
+#ai-panel .ai-h b{flex:1}
+#ai-log{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.ai-m{max-width:92%;padding:8px 10px;border-radius:8px;white-space:pre-wrap;line-height:1.5;font-size:13px}
+.ai-m.u{align-self:flex-end;background:var(--accent-soft)}
+.ai-m.a{align-self:flex-start;background:var(--surface2);border:1px solid var(--line2)}
+.ai-m.err{color:var(--accent)}
+.ai-prop{border:1px solid var(--accent);border-radius:8px;padding:8px 10px;font-size:12.5px;background:var(--surface)}
+.ai-prop ol{margin:6px 0 8px 18px;padding:0}
+.ai-prop .skip{color:var(--muted);text-decoration:line-through}
+#ai-panel .ai-f{border-top:1px solid var(--line2);padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+#ai-q{width:100%;box-sizing:border-box;min-height:54px;max-height:140px;resize:vertical;font:inherit}
+body.present #ai-fab,body.present #ai-panel{display:none!important}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
 .btn.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .btn.danger{color:var(--accent);border-color:var(--accent)}
@@ -288,6 +303,19 @@ tr.l1 td{font-weight:700;background:var(--surface2)}
   <input id="l-id" placeholder="아이디" autocomplete="username"><input id="l-pw" type="password" placeholder="비밀번호" autocomplete="current-password">
   <p id="l-err" class="mini" style="color:var(--accent);margin:0;min-height:1.2em"></p>
   <button class="btn primary" type="submit">로그인</button></form></div>
+<button id="ai-fab" type="button" hidden title="조직안에 대해 묻거나 변경을 요청합니다">AI 도우미</button>
+<div id="ai-panel" hidden role="dialog" aria-label="AI 도우미">
+  <div class="ai-h"><b>AI 도우미 <span class="muted mini" id="ai-scen"></span></b><button class="btn sm" id="ai-clear" title="대화 지우기">새 대화</button><button class="btn sm" id="ai-close" aria-label="닫기">✕</button></div>
+  <div id="ai-log"></div>
+  <div class="ai-f">
+    <textarea id="ai-q" placeholder="예) 27년 안 영업 인원 몇 명이야? / 팀장 없는 조직 알려줘 / 강정호를 충청영업팀장으로 바꿔줘"></textarea>
+    <div class="row" style="justify-content:space-between;align-items:center;gap:8px">
+      <label class="mini" title="정년·승진 관련 질문에만 켜세요. 켜면 생년과 평가 등급도 AI에 보냅니다."><input type="checkbox" id="ai-sens"> 생년·평가 포함</label>
+      <button class="btn primary" id="ai-send">보내기</button>
+    </div>
+    <p class="muted mini" style="margin:0">지금 보고 있는 안의 자료를 Anthropic(Claude)에 보내 답을 받습니다. 변경 요청은 미리보기 후 적용을 눌러야 반영됩니다.</p>
+  </div>
+</div>
 <div id="modal-root"></div>
 <div id="toast" class="toast" hidden></div>
 
@@ -547,6 +575,7 @@ function render(o){
   if (!o.keepPanel) renderPane(d, diff);
 }
 function renderHeader(){
+  aiFabSync();
   const l = scenList(), sel = $("#scen");
   sel.innerHTML = l.map(([id, s]) => `<option value="${id}"${id === S.cur ? " selected" : ""}>${esc(s.name || "이름 없는 안")}</option>`).join("") || `<option>조직안 없음</option>`;
   const nm = $("#sname"); if (document.activeElement !== nm) nm.value = S.scen[S.cur] ? S.scen[S.cur].name : "";
@@ -957,6 +986,121 @@ function handleAct(act, el){
     case "exp-copy": copy(exportJson(), "JSON을 복사했습니다. 메모장 등에 붙여 보관하세요."); break;
   }
 }
+/* ---------- AI 도우미 (Supabase Edge Function 'org-assistant' → Claude) ---------- */
+var AI = {open: false, msgs: [], busy: false, props: {}};
+function aiContext(withSens){
+  const d = D(), sc = S.scen[S.cur]; if (!d || !sc) return "";
+  const units = d.units.map(u => Object.assign({id: u.id, name: u.name, type: u.type, parent: u.parent || null}, u.headId ? {head: u.headId} : u.headText ? {headText: u.headText} : {}, u.note ? {note: u.note} : {}));
+  const people = d.people.map(p => {
+    const ai = certsOf(p).filter(c => /AICA/i.test(c.n)).sort((a, b) => gLv(b.g) - gLv(a.g))[0];
+    const o = {id: p.id, name: p.name, unit: p.unit || null, rank: p.rank || "", years: p.rankYears || "", job: p.job || ""};
+    if (p.hired) o.hired = p.hired; if (p.vacant) o.vacant = true; if (ai) o.aica = ai.g; if (p.note) o.note = p.note;
+    const others = certsOf(p).filter(c => !/AICA/i.test(c.n)).map(c => (c.n + " " + (c.g || "")).trim()); if (others.length) o.certs = others;
+    if ((p.flags || []).length) o.flags = p.flags;
+    if (withSens) { if (p.birth) o.birth = p.birth; const e = evOf(p); if (Object.keys(e).length) o.evals = e; }
+    return o;
+  });
+  return JSON.stringify({scenario: sc.name, year: +d.year || null, today: new Date().toISOString().slice(0, 10), units, people});
+}
+function aiRender(){
+  const log = $("#ai-log"); if (!log) return;
+  $("#ai-scen").textContent = S.scen[S.cur] ? "· " + S.scen[S.cur].name : "";
+  log.innerHTML = AI.msgs.length ? AI.msgs.map((m, i) => {
+    if (m.role === "user") return `<div class="ai-m u">${esc(m.content)}</div>`;
+    const pr = AI.props[i];
+    const shown = m.show !== undefined ? m.show : m.content;
+    return (shown ? `<div class="ai-m a${m.err ? " err" : ""}">${esc(shown)}</div>` : "") + (pr ? aiPropHtml(i, pr) : "");
+  }).join("") + (AI.busy ? `<div class="ai-m a muted">생각하는 중…</div>` : "")
+    : `<div class="muted mini">지금 보고 있는 안에 대해 묻거나, 조직·인원 변경을 요청해 보세요.${S.readOnly ? " (보기 전용 계정은 질문만 됩니다)" : ""}</div>`;
+  log.scrollTop = log.scrollHeight;
+  $("#ai-send").disabled = AI.busy;
+}
+function aiDesc(d, a, nmap){
+  const un = id => id == null ? "미배치" : (nmap[id] ? nmap[id] + "(새 조직)" : unitName(d, id)), pn = id => { const p = d.people.find(x => x.id === id); return p ? p.name : "(없는 사람)"; };
+  switch (a.op) {
+    case "move_person": return `${pn(a.person_id)} → ${un(a.to_unit_id ?? null)} 이동`;
+    case "set_head": return `${un(a.unit_id)} 조직장 → ${a.head_person_id ? pn(a.head_person_id) : "해제"}`;
+    case "rename_unit": return `${un(a.unit_id)} 이름 → ${a.name}`;
+    case "add_unit": return `${un(a.parent_id)} 아래 ${a.name}${a.type ? "(" + a.type + ")" : ""} 신설`;
+    case "delete_unit": return `${un(a.unit_id)} 삭제 (소속 인원은 미배치)`;
+    case "move_unit": return `${un(a.unit_id)} → ${un(a.parent_id)} 아래로 이동`;
+    case "update_person": return `${pn(a.person_id)} 정보 변경: ` + [a.rank != null ? "직급 " + (a.rank || "없음") : "", a.rank_years != null ? "연차 " + (a.rank_years || "없음") : "", a.job ? "직군 " + a.job : "", a.note != null ? "메모 " + (a.note || "삭제") : ""].filter(Boolean).join(", ");
+    case "add_person": return `${un(a.unit_id)}에 ${a.vacant ? "채용예정 자리" : (a.name || "새 인원")} 추가`;
+    case "remove_person": return `${pn(a.person_id)} 삭제`;
+    default: return "알 수 없는 작업";
+  }
+}
+function aiPropHtml(i, pr){
+  const d = D(); if (!d) return "";
+  const nmap = {}; pr.actions.forEach(a => { if (a.op === "add_unit" && a.new_id) nmap[a.new_id] = a.name; });
+  const done = pr.applied ? `<p class="mini" style="margin:0;color:var(--j-sales,inherit)">적용했습니다. 저장을 눌러야 서버에 남습니다.</p>` : "";
+  return `<div class="ai-prop"><b>바꿀 내용 ${pr.actions.length}건</b>${pr.summary ? ` <span class="muted">· ${esc(pr.summary)}</span>` : ""}
+    <ol>${pr.actions.map(a => `<li>${esc(aiDesc(d, a, nmap))}</li>`).join("")}</ol>
+    ${pr.applied ? done : (S.readOnly ? `<p class="muted mini" style="margin:0">보기 전용 계정이라 적용할 수 없습니다.</p>` : `<div class="row" style="gap:6px;justify-content:flex-end"><button class="btn sm" data-ai-skip="${i}">취소</button><button class="btn sm primary" data-ai-apply="${i}">적용</button></div>`)}</div>`;
+}
+function aiApply(i){
+  const pr = AI.props[i]; if (!pr || pr.applied || S.readOnly) return;
+  let ok = 0; const bad = [];
+  mutate(d => {
+    const U = id => d.units.find(u => u.id === id), P = id => d.people.find(p => p.id === id), map = {};
+    const uid2 = id => id == null ? null : (map[id] || id);
+    pr.actions.forEach((a, k) => {
+      const fail = why => bad.push((k + 1) + "번(" + why + ")");
+      try {
+        switch (a.op) {
+          case "move_person": { const p = P(a.person_id), t = uid2(a.to_unit_id ?? null); if (!p) return fail("사람 없음"); if (t && !U(t)) return fail("조직 없음"); movePerson(d, p.id, t); break; }
+          case "set_head": { const u = U(uid2(a.unit_id)); if (!u) return fail("조직 없음"); if (a.head_person_id) { if (!P(a.head_person_id)) return fail("사람 없음"); u.headId = a.head_person_id; u.headText = ""; } else u.headId = null; break; }
+          case "rename_unit": { const u = U(uid2(a.unit_id)); if (!u || !String(a.name || "").trim()) return fail("조직·이름 확인"); u.name = String(a.name).trim(); break; }
+          case "add_unit": { const par = uid2(a.parent_id); if (par && !U(par)) return fail("상위 조직 없음"); const id = uid("u-"); if (a.new_id) map[a.new_id] = id; const name = String(a.name || "새 조직").trim();
+            d.units.push({id, name, type: TYPES.includes(a.type) ? a.type : inferType(name, "팀"), status: "", parent: par || null, order: kids(d, par || null).length, headId: null, headText: "", note: ""}); break; }
+          case "delete_unit": { const u = U(uid2(a.unit_id)); if (!u || !u.parent) return fail("조직 없음 또는 최상위"); deleteUnit(d, u.id); break; }
+          case "move_unit": { const u = U(uid2(a.unit_id)), t = U(uid2(a.parent_id)); if (!u || !t) return fail("조직 없음"); if (subtree(d, u.id).includes(t.id)) return fail("하위 조직 아래로는 못 옮김"); moveUnit(d, u.id, t.id, "into"); break; }
+          case "update_person": { const p = P(a.person_id); if (!p) return fail("사람 없음");
+            if (a.rank != null) { if (a.rank && !RANK_ORDER.includes(a.rank)) return fail("직급 이름 확인"); p.rank = a.rank; }
+            if (a.rank_years != null) { p.rankYears = String(a.rank_years).replace(/[^0-9]/g, ""); delete p.rankSince; }
+            if (a.job) { if (!JOBS.includes(a.job)) return fail("직군 확인"); p.job = a.job; }
+            if (a.note != null) p.note = String(a.note); break; }
+          case "add_person": { const t = uid2(a.unit_id); if (t && !U(t)) return fail("조직 없음"); const v = !!a.vacant;
+            d.people.push({id: uid(v ? "v-" : "p-"), name: v ? "채용예정" : String(a.name || "").trim() || "새 인원", rank: RANK_ORDER.includes(a.rank) ? a.rank : "", job: JOBS.includes(a.job) ? a.job : "사무", flags: [], note: "", vacant: v, unit: t || null}); break; }
+          case "remove_person": { const p = P(a.person_id); if (!p) return fail("사람 없음"); d.units.forEach(u => { if (u.headId === p.id) u.headId = null; }); d.people = d.people.filter(x => x !== p); break; }
+          default: return fail("알 수 없는 작업");
+        }
+        ok++;
+      } catch (e) { fail("오류"); }
+    });
+    return ok + "건 적용" + (bad.length ? ", 건너뜀 " + bad.join(", ") : "") + ". 되돌리기로 취소할 수 있습니다.";
+  });
+  pr.applied = true; aiRender();
+}
+async function aiSend(){
+  const q = ($("#ai-q").value || "").trim(); if (!q || AI.busy) return;
+  if (!sb || S.mode !== "db") { toast("로그인 후 사용할 수 있습니다."); return; }
+  const ctx = aiContext($("#ai-sens").checked); if (!ctx) { toast("먼저 조직안을 여세요."); return; }
+  AI.msgs.push({role: "user", content: q}); $("#ai-q").value = ""; AI.busy = true; aiRender();
+  try {
+    const history = AI.msgs.filter(m => !m.err).map(m => ({role: m.role, content: m.content || (m.role === "assistant" ? "(변경 제안함)" : "")}));
+    const {data, error} = await sb.functions.invoke("org-assistant", {body: {messages: history, context: ctx}});
+    if (error || !data || data.error) {
+      let msg = (data && data.error) || "";
+      if (!msg && error) { try { const j = await error.context.json(); msg = j.error || ""; } catch (e) {} }
+      throw new Error(msg || "AI 도우미가 아직 서버에 설정되지 않았습니다.");
+    }
+    const txt = String(data.text || "").trim(), pr = data.proposal && Array.isArray(data.proposal.actions) && data.proposal.actions.length ? data.proposal : null;
+    AI.msgs.push({role: "assistant", show: txt, content: txt + (pr ? (txt ? "\n" : "") + "[변경 제안] " + (pr.summary || pr.actions.length + "건") : "")});
+    if (pr) AI.props[AI.msgs.length - 1] = {summary: pr.summary || "", actions: pr.actions};
+  } catch (e) {
+    AI.msgs.push({role: "assistant", content: e.message || "답을 받지 못했습니다.", err: true});
+  } finally { AI.busy = false; aiRender(); }
+}
+function aiToggle(open){ AI.open = open; $("#ai-panel").hidden = !open; $("#ai-fab").hidden = open || !(sb && S.mode === "db" && !S.view); if (open) { aiRender(); setTimeout(() => $("#ai-q").focus(), 0); } }
+function aiFabSync(){ if (typeof AI === "undefined") return; const f = $("#ai-fab"); if (AI.open && S.scen[S.cur]) $("#ai-scen").textContent = "· " + S.scen[S.cur].name; if (f) f.hidden = AI.open || !(sb && S.mode === "db" && !S.view); }
+$("#ai-fab").onclick = () => aiToggle(true);
+$("#ai-close").onclick = () => aiToggle(false);
+$("#ai-clear").onclick = () => { if (AI.busy) return; AI.msgs = []; AI.props = {}; aiRender(); };
+$("#ai-send").onclick = aiSend;
+$("#ai-q").addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); aiSend(); } });
+$("#ai-log").addEventListener("click", e => { const a = e.target.closest("[data-ai-apply]"); if (a) { aiApply(+a.dataset.aiApply); return; } const s = e.target.closest("[data-ai-skip]"); if (s) { const pr = AI.props[+s.dataset.aiSkip]; if (pr) { delete AI.props[+s.dataset.aiSkip]; aiRender(); } } });
+
 /* ---------- AI 요약 (Supabase Edge Function 'change-summary' → Claude) ---------- */
 const aiCache = {};
 function diffText(df){
