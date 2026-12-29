@@ -49,6 +49,20 @@ header{background:var(--surface);border-bottom:1px solid var(--line2);padding-bl
 .sep{width:1px;height:22px;background:var(--line2)}
 .btn{border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:5px 10px;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:var(--ink)} .btn:disabled{opacity:.4;cursor:default;border-color:var(--line)}
+#ai-fab{position:fixed;right:18px;bottom:18px;z-index:60;border:0;border-radius:22px;padding:10px 16px;background:var(--accent);color:var(--accent-ink);font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.18);cursor:pointer}
+#ai-panel{position:fixed;right:18px;bottom:18px;z-index:61;width:min(420px,calc(100vw - 36px));height:min(620px,calc(100vh - 90px));display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.22)}
+#ai-panel .ai-h{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line2)}
+#ai-panel .ai-h b{flex:1}
+#ai-log{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.ai-m{max-width:92%;padding:8px 10px;border-radius:8px;white-space:pre-wrap;line-height:1.5;font-size:13px}
+.ai-m.u{align-self:flex-end;background:var(--accent-soft)}
+.ai-m.a{align-self:flex-start;background:var(--surface2);border:1px solid var(--line2)}
+.ai-m.err{color:var(--accent)}
+.ai-prop{border:1px solid var(--accent);border-radius:8px;padding:8px 10px;font-size:12.5px;background:var(--surface)}
+.ai-prop ol{margin:6px 0 8px 18px;padding:0}
+.ai-prop .skip{color:var(--muted);text-decoration:line-through}
+#ai-panel .ai-f{border-top:1px solid var(--line2);padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+#ai-q{width:100%;box-sizing:border-box;min-height:54px;max-height:140px;resize:vertical;font:inherit}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
 .btn.danger{color:var(--accent);border-color:var(--accent)}
 .btn.sm{padding:3px 8px;font-size:12px}
@@ -153,6 +167,18 @@ details summary{cursor:pointer;font-weight:600;font-size:13px}
   <input id="l-id" placeholder="아이디" autocomplete="username"><input id="l-pw" type="password" placeholder="비밀번호" autocomplete="current-password">
   <p id="l-err" class="mini" style="color:var(--accent);margin:0;min-height:1.2em"></p>
   <button class="btn primary" type="submit">로그인</button></form></div>
+<button id="ai-fab" type="button" hidden title="고용증가율에 대해 묻거나 입퇴사·계획 변경을 요청합니다">AI 도우미</button>
+<div id="ai-panel" hidden role="dialog" aria-label="AI 도우미">
+  <div class="ai-h"><b>AI 도우미 <span class="muted mini" id="ai-scen"></span></b><button class="btn sm" id="ai-clear" title="대화 지우기">새 대화</button><button class="btn sm" id="ai-close" aria-label="닫기">✕</button></div>
+  <div id="ai-log"></div>
+  <div class="ai-f">
+    <textarea id="ai-q" placeholder="예) 2027년에 4% 못 맞추는 달 있어? / 내년 3월에 몇 명 뽑아야 해? / 이상학 2027-09-01 입사 추가해줘"></textarea>
+    <div class="row" style="justify-content:space-between;align-items:center;gap:8px">
+      <button class="btn primary" id="ai-send">보내기</button>
+    </div>
+    <p class="muted mini" style="margin:0">지금 보고 있는 안의 달별 인원·증가율·입퇴사 기록·재직 명단(이름·소속)을 Anthropic(Claude)에 보내 답을 받습니다. 변경 요청은 미리보기 후 적용을 눌러야 반영됩니다.</p>
+  </div>
+</div>
 <div id="modal-root"></div>
 <div id="toast" class="toast" hidden></div>
 
@@ -304,6 +330,101 @@ function suggest(d, r){
   return {mp, hz, near, far, nearSum: near.reduce((a, x) => a + x.n, 0), farSum: far.reduce((a, x) => a + x.n, 0), farYears: years};
 }
 
+/* ---------- AI 도우미 (Supabase Edge Function 'org-assistant', page:'hc' → Claude) ---------- */
+var AI = {open: false, msgs: [], busy: false, props: {}};
+function aiContext(){
+  const d = D(), sc = S.scen[S.cur]; if (!d || !sc) return "";
+  const r = HC.calc(d), from = HC.addM(d.baseMonth, -12);
+  const months = r.months.filter(k => k >= from).map(k => {
+    const o = {month: k, kind: kindOf(d, k), count: r.cnt[k], avg: r.avg[k] == null ? null : Math.round(r.avg[k] * 100) / 100, rate: r.rate[k] == null ? null : Math.round(r.rate[k] * 1e6) / 1e6};
+    if (r.rate[k] != null && k > d.specialUntil) o.ok = r.rate[k] >= d.target - 1e-12;
+    if (d.adjust[k]) o.plan = +d.adjust[k]; if ((d.noHire || []).includes(k)) o.noHire = true; return o;
+  });
+  const cur = HC.monthOf(new Date().toISOString()), ro = rosterFor(d, cur < d.startMonth ? d.baseMonth : cur);
+  return JSON.stringify({scenario: sc.name, today: new Date().toISOString().slice(0, 10),
+    settings: {target: d.target, window: d.window, baseMonth: d.baseMonth, baseCount: d.baseCount, specialUntil: d.specialUntil, specialBase: d.specialBase, startMonth: d.startMonth, endMonth: d.endMonth},
+    firstFail: firstFail(d, r), months,
+    events: d.events.map(e => Object.assign({id: e.id, type: e.type, name: e.name || "", date: e.date || ""}, e.unit ? {unit: e.unit} : {}, e.note ? {note: e.note} : {})),
+    roster: {month: cur, count: ro.list.length, people: ro.list.map(p => ({name: p.name, group: p.group || ""}))}});
+}
+const isYm = m => /^\d{4}-\d{2}$/.test(String(m || "")), isYmd = t => /^\d{4}-\d{2}-\d{2}$/.test(String(t || ""));
+function aiDesc(d, a){
+  const ev = id => d.events.find(e => e.id === id), en = e => e ? (e.name || "이름 없음") + " " + (e.type === "in" ? "입사" : "퇴사") + " " + (e.date || "") : "(없는 기록)";
+  switch (a.op) {
+    case "add_event": return `${a.type === "out" ? "퇴사" : "입사"} 기록 추가: ${a.name || "이름 없음"} ${a.date || "(날짜 없음)"}${a.unit ? " · " + a.unit : ""}${a.note ? " · " + a.note : ""}`;
+    case "update_event": return `기록 수정: ${en(ev(a.event_id))} → ` + [a.type ? (a.type === "in" ? "입사" : "퇴사") : "", a.name ? "이름 " + a.name : "", a.date ? "날짜 " + a.date : "", a.unit != null ? "소속 " + (a.unit || "없음") : "", a.note != null ? "메모 " + (a.note || "삭제") : ""].filter(Boolean).join(", ");
+    case "remove_event": return `기록 삭제: ${en(ev(a.event_id))}`;
+    case "set_plan": return `${isYm(a.month) ? ym(a.month) : a.month} 계획 인원 → ${+a.n ? (+a.n > 0 ? "+" : "") + (+a.n) + "명" : "삭제"}`;
+    case "set_no_hire": return `${isYm(a.month) ? ym(a.month) : a.month} ${a.on === false ? "채용 가능한 달로 해제" : "채용 안 하는 달로 지정"}`;
+    default: return "알 수 없는 작업";
+  }
+}
+function aiPropHtml(i, pr){
+  const d = D(); if (!d) return "";
+  return `<div class="ai-prop"><b>바꿀 내용 ${pr.actions.length}건</b>${pr.summary ? ` <span class="muted">· ${esc(pr.summary)}</span>` : ""}
+    <ol>${pr.actions.map(a => `<li>${esc(aiDesc(d, a))}</li>`).join("")}</ol>
+    ${pr.applied ? `<p class="mini" style="margin:0">적용했습니다. 자동 저장됩니다.</p>` : (S.readOnly ? `<p class="muted mini" style="margin:0">보기 전용 계정이라 적용할 수 없습니다.</p>` : `<div class="row" style="gap:6px;justify-content:flex-end"><button class="btn sm" data-ai-skip="${i}">취소</button><button class="btn sm primary" data-ai-apply="${i}">적용</button></div>`)}</div>`;
+}
+function aiRender(){
+  const log = $("#ai-log"); if (!log) return;
+  $("#ai-scen").textContent = S.scen[S.cur] ? "· " + S.scen[S.cur].name : "";
+  log.innerHTML = AI.msgs.length ? AI.msgs.map((m, i) => {
+    if (m.role === "user") return `<div class="ai-m u">${esc(m.content)}</div>`;
+    const shown = m.show !== undefined ? m.show : m.content, pr = AI.props[i];
+    return (shown ? `<div class="ai-m a${m.err ? " err" : ""}">${esc(shown)}</div>` : "") + (pr ? aiPropHtml(i, pr) : "");
+  }).join("") + (AI.busy ? `<div class="ai-m a muted">생각하는 중…</div>` : "")
+    : `<div class="muted mini">지금 보고 있는 안의 고용증가율에 대해 묻거나, 입퇴사 기록·계획 변경을 요청해 보세요.${S.readOnly ? " (보기 전용 계정은 질문만 됩니다)" : ""}</div>`;
+  log.scrollTop = log.scrollHeight; $("#ai-send").disabled = AI.busy;
+}
+function aiApply(i){
+  const pr = AI.props[i]; if (!pr || pr.applied || S.readOnly) return;
+  let ok = 0; const bad = [];
+  mutate(d => {
+    pr.actions.forEach((a, k) => {
+      const fail = why => bad.push((k + 1) + "번(" + why + ")");
+      switch (a.op) {
+        case "add_event": { if (!isYmd(a.date)) return fail("날짜 형식"); d.events.push(Object.assign({id: uid("e"), type: a.type === "out" ? "out" : "in", name: String(a.name || "").trim(), date: a.date, note: String(a.note || "").trim()}, a.unit ? {unit: String(a.unit).trim()} : {})); break; }
+        case "update_event": { const e = d.events.find(x => x.id === a.event_id); if (!e) return fail("기록 없음"); if (a.date != null && !isYmd(a.date)) return fail("날짜 형식");
+          if (a.type) e.type = a.type === "out" ? "out" : "in"; if (a.name != null) e.name = String(a.name).trim(); if (a.date) e.date = a.date; if (a.note != null) e.note = String(a.note).trim(); if (a.unit != null) { if (String(a.unit).trim()) e.unit = String(a.unit).trim(); else delete e.unit; } break; }
+        case "remove_event": { const n = d.events.length; d.events = d.events.filter(x => x.id !== a.event_id); if (d.events.length === n) return fail("기록 없음"); break; }
+        case "set_plan": { if (!isYm(a.month) || a.month <= d.baseMonth) return fail("기준월 이후 달만 가능"); const n = Math.round(+a.n || 0); if (n) d.adjust[a.month] = n; else delete d.adjust[a.month]; break; }
+        case "set_no_hire": { if (!isYm(a.month)) return fail("달 형식"); const set = new Set(d.noHire || []); if (a.on === false) set.delete(a.month); else set.add(a.month); d.noHire = [...set].sort(); break; }
+        default: return fail("알 수 없는 작업");
+      }
+      ok++;
+    });
+    return ok + "건 적용" + (bad.length ? ", 건너뜀 " + bad.join(", ") : "") + ". 되돌리기(↶)로 취소할 수 있습니다.";
+  });
+  pr.applied = true; aiRender();
+}
+async function aiSend(){
+  const q = ($("#ai-q").value || "").trim(); if (!q || AI.busy) return;
+  if (!sb || S.mode !== "db") { toast("로그인 후 사용할 수 있습니다."); return; }
+  const ctx = aiContext(); if (!ctx) { toast("먼저 시뮬레이션 안을 여세요."); return; }
+  AI.msgs.push({role: "user", content: q}); $("#ai-q").value = ""; AI.busy = true; aiRender();
+  try {
+    const history = AI.msgs.filter(m => !m.err).map(m => ({role: m.role, content: m.content || (m.role === "assistant" ? "(변경 제안함)" : "")}));
+    const {data, error} = await sb.functions.invoke("org-assistant", {body: {page: "hc", messages: history, context: ctx}});
+    if (error || !data || data.error) {
+      let msg = (data && data.error) || "";
+      if (!msg && error) { try { const j = await error.context.json(); msg = j.error || ""; } catch (e) {} }
+      throw new Error(msg || "AI 도우미를 부르지 못했습니다.");
+    }
+    const txt = String(data.text || "").trim(), pr = data.proposal && Array.isArray(data.proposal.actions) && data.proposal.actions.length ? data.proposal : null;
+    AI.msgs.push({role: "assistant", show: txt, content: txt + (pr ? (txt ? "\n" : "") + "[변경 제안] " + (pr.summary || pr.actions.length + "건") : "")});
+    if (pr) AI.props[AI.msgs.length - 1] = {summary: pr.summary || "", actions: pr.actions};
+  } catch (e) { AI.msgs.push({role: "assistant", content: e.message || "답을 받지 못했습니다.", err: true}); }
+  finally { AI.busy = false; aiRender(); }
+}
+function aiFabSync(){ if (typeof AI === "undefined") return; const f = $("#ai-fab"); if (f) f.hidden = AI.open || !(sb && S.mode === "db" && me); if (AI.open && S.scen[S.cur]) $("#ai-scen").textContent = "· " + S.scen[S.cur].name; }
+function aiToggle(open){ AI.open = open; $("#ai-panel").hidden = !open; aiFabSync(); if (open) { aiRender(); setTimeout(() => $("#ai-q").focus(), 0); } }
+$("#ai-fab").onclick = () => aiToggle(true);
+$("#ai-close").onclick = () => aiToggle(false);
+$("#ai-clear").onclick = () => { if (AI.busy) return; AI.msgs = []; AI.props = {}; aiRender(); };
+$("#ai-send").onclick = aiSend;
+$("#ai-q").addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); aiSend(); } });
+$("#ai-log").addEventListener("click", e => { const a = e.target.closest("[data-ai-apply]"); if (a) { aiApply(+a.dataset.aiApply); return; } const s = e.target.closest("[data-ai-skip]"); if (s) { delete AI.props[+s.dataset.aiSkip]; aiRender(); } });
+
 /* ---------- 화면 ---------- */
 function render(){
   renderHeader();
@@ -319,6 +440,7 @@ function render(){
   if (aeId && $("#" + aeId)) { const el = $("#" + aeId); el.focus(); try { if (selStart != null) el.setSelectionRange(selStart, selStart); } catch (e) {} }
 }
 function renderHeader(){
+  aiFabSync();
   const l = list();
   $("#scen").innerHTML = l.map(([id, s]) => `<option value="${esc(id)}"${id === S.cur ? " selected" : ""}>${esc(s.name || "이름 없는 안")}</option>`).join("") || "<option>안 없음</option>";
   $("#cmp").innerHTML = `<option value="">없음</option>` + l.filter(([id]) => id !== S.cur).map(([id, s]) => `<option value="${esc(id)}"${id === S.cmp ? " selected" : ""}>${esc(s.name)}</option>`).join("");
